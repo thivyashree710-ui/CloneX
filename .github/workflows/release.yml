@@ -26,9 +26,11 @@ jobs:
         with: { python-version: "3.12" }
       - name: Tools
         run: |
+          sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y fakeroot dpkg rpm libfuse2 curl unzip
+          sudo apt-get install -y fakeroot dpkg rpm libfuse2 curl unzip xvfb wine wine64 wine32:i386 libwine:i386
           python -m pip install pillow
+          wine --version
       - name: Version must match the tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -41,7 +43,8 @@ jobs:
         working-directory: desktop-win
         env:
           MIN_FREE_GB: "5"
-        run: ./build.sh
+          WINEDEBUG: "-all"
+        run: xvfb-run -a ./build.sh
       - name: Build Linux x64 (AppImage + .deb)
         working-directory: desktop-win
         env:
