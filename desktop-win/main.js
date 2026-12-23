@@ -1,6 +1,6 @@
 // CloneX for Windows: opens one window and starts the picture engine (Python) inside the app folder.
 // The engine listens only on 127.0.0.1 with a secret token that changes on every launch, so nothing outside this PC can reach it.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, shell } = require("electron");
 const path = require("path");
 const { spawn } = require("child_process");
 const fs = require("fs");
@@ -67,7 +67,7 @@ ipcMain.handle("pickFolder", async (e, title, startIn) => {
 
 // ---- Automatic updates (from GitHub Releases) ------------------------------------------------------------------------------------
 // Works only in an installed app that was built with an update address (electron-builder writes resources/app-update.yml).
-// It looks for a newer version on start and every 6 hours, downloads it quietly, and asks before restarting. Nothing is ever installed without a question.
+// It looks for a newer version on start and every 6 hours, downloads it quietly, and installs it when CloneX is closed. It never restarts the app while you are working.
 let updating = false;
 function setupUpdates(win) {
   if (!app.isPackaged) return;
@@ -79,11 +79,10 @@ function setupUpdates(win) {
   autoUpdater.on("update-available", (i) => log("updates: version " + i.version + " found, downloading"));
   autoUpdater.on("update-not-available", () => log("updates: already the newest version (" + app.getVersion() + ")"));
   autoUpdater.on("error", (e) => log("updates ERROR: " + (e && e.message || e)));
-  autoUpdater.on("update-downloaded", async (i) => {
-    log("updates: version " + i.version + " is ready");
-    const r = await dialog.showMessageBox(win, { type: "info", title: "CloneX", buttons: ["Restart now", "Later"], defaultId: 0, cancelId: 1,
-      message: "A new version of CloneX (" + i.version + ") is ready.", detail: "Restart now to use it. Your folders, scans and classes stay as they are. If you choose Later, it installs the next time you close CloneX." });
-    if (r.response === 0) { updating = true; autoUpdater.quitAndInstall(); }
+  // No question and no restart: the new version is downloaded quietly and installed when CloneX is closed. The next start is the new version.
+  autoUpdater.on("update-downloaded", (i) => {
+    log("updates: version " + i.version + " is ready and will be installed when CloneX is closed");
+    try { if (Notification.isSupported()) new Notification({ title: "CloneX", body: "Version " + i.version + " is ready. It installs by itself when you close CloneX." }).show(); } catch (e) { /* the notice is optional */ }
   });
   const check = () => autoUpdater.checkForUpdates().catch((e) => log("updates: check failed: " + (e && e.message || e)));
   setTimeout(check, 20000); setInterval(check, 6 * 3600 * 1000);

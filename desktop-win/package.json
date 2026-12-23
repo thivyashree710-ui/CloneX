@@ -1,7 +1,7 @@
 {
   "name": "clonex",
   "productName": "CloneX",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "CloneX: find duplicate pictures and sort them into classes. Everything stays on this PC.",
   "author": {
     "name": "CloneX"
