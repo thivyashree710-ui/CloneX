@@ -108,7 +108,7 @@ class Database:
                     out[r["path"]] = dict(r)
         want = {p: (s, m) for p, s, m in rows}
         keep = ("sha256", "phash", "dhash", "ahash", "sig", "hist", "emb", "embv")
-        return {p: {k: h[k] for k in keep} for p, h in out.items() if want.get(p) == (h["size"], h["mtime_ns"]) and (h["sig"] is not None or h["phash"] is None)}
+        return {p: {k: h[k] for k in keep} for p, h in out.items() if want.get(p) == (h["size"], h["mtime_ns"]) and h["sig"] is not None and h["phash"] is not None}      # entries without picture data (a failed read, e.g. from an older broken version) are tried again
 
     def put_hashes(self, recs: list[dict]) -> None:
         with self.connect() as c:

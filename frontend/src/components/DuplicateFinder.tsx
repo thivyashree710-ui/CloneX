@@ -115,12 +115,15 @@ export function ResultsBar(p: ScanProps & { onBack: () => void }) {
 /** Only while a scan runs, or when some pictures could not be read. Otherwise nothing is shown here. */
 export function ScanInfo(p: ScanProps) {
   const { scan, running, pct1, Bar } = scanView(p);
-  if (!running && !scan?.errors && !scan?.restored) return null;
+  const showErr = !!scan?.errors && !scan?.restored;      // a saved scan that is only reloaded never shows read problems: they belong to the old run
+  if (!running && !showErr && !scan?.restored) return null;
   return (
     <div className="w-full">
       {running && <Bar v={pct1} label="Scan progress" indeterminate={scan?.phase !== "hashing" && !(scan && scan.stage_total > 1 && scan.stage_done < scan.stage_total)} />}
       {scan?.restored && !running ? <p className="mt-1 text-[13px] text-ink-dim">Your saved scan from {new Date(scan.restored * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} is back, with your groups. Open Scan settings to scan again.</p> : null}
-      {scan?.errors ? <p className="mt-1 text-[13px] text-warn">{scan.errors} picture{scan.errors === 1 ? "" : "s"} could not be read and {scan.errors === 1 ? "was" : "were"} skipped.</p> : null}
+      {showErr && scan && !running && scan.errors >= Math.max(3, scan.total / 4)
+        ? <p role="alert" className="mt-2 rounded-lg border border-danger/50 bg-danger/10 px-3 py-2 text-[14px] text-danger">{scan.errors.toLocaleString()} of {scan.total.toLocaleString()} pictures could not be read, so the result is not reliable. This is a problem with CloneX, not with your pictures. Please send the file clonex.log so it can be fixed (Windows: %APPDATA%\CloneX, Linux: ~/.config/CloneX).</p>
+        : showErr && scan ? <p className="mt-1 text-[13px] text-warn">{scan.errors} picture{scan.errors === 1 ? "" : "s"} could not be read and {scan.errors === 1 ? "was" : "were"} skipped.</p> : null}
     </div>
   );
 }

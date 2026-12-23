@@ -49,7 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 rlog.exception("%s %s crashed", request.method, path); raise
             ms = int((time.time() - t0) * 1000)
             if path.startswith("/api/") and (request.method != "GET" or resp.status_code >= 400):
-                (rlog.warning if resp.status_code >= 400 else rlog.info)("%s %s -> %s (%d ms)", request.method, path, resp.status_code, ms)
+                (rlog.warning if resp.status_code >= 400 else rlog.info)("%s %s -> %s (%d ms)%s", request.method, path, resp.status_code, ms, (" host=%s origin=%s cookie=%s" % (request.headers.get("host"), request.headers.get("origin"), "yes" if request.cookies else "no")) if resp.status_code in (401, 403) else "")
             return resp
 
     app.include_router(router)

@@ -11,7 +11,7 @@ Every match is an edge tagged with the check that found it. Groups are "stars" (
 look-alikes do not melt into one huge group. Read-only: nothing is modified, moved or deleted.
 """
 from __future__ import annotations
-import hashlib, os, logging
+import hashlib, io, os, logging
 import heapq, math, threading, time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +28,9 @@ STAGES = ["exact", "hash", "pixel", "feature", "deep", "closest"]
 MAX_NODES = 60_000          # the pairwise hash comparison is O(n^2)
 MAX_EDGES = 3_000_000
 MAX_FEATURE_PAIRS = 20_000
+READ_ONCE_MAX = 48 * 1024 * 1024   # bigger files are read in pieces, as before
+HASH_THREADS = int(os.environ.get("DIF_HASH_THREADS", "12"))   # reading is mostly waiting for the disk or network, so more readers than cores is fine
+HASH_CHUNK = 256      # pictures per chunk: results are saved after every chunk
 SENS = {
     "strict":   dict(hash=3,  pix_cand=8,  pix_corr=0.93, pix_hist=0.88, feat_inliers=24, deep=0.93),
     "balanced": dict(hash=8,  pix_cand=12, pix_corr=0.80, pix_hist=0.82, feat_inliers=16, deep=0.88),
@@ -45,9 +48,15 @@ SENSITIVITY = {k: v["hash"] for k, v in SENS.items()}      # kept for callers th
 # ------------------------------------------------------------------ per-picture features (computed once, cached in SQLite)
 def compute_hashes(path: Path) -> dict:
     """SHA-256, three perceptual hashes, a 32x32 grey signature and a 64-bin colour histogram. Perceptual parts are None if undecodable."""
-    out = {"sha256": imgu.sha256_file(path), "phash": None, "dhash": None, "ahash": None, "sig": None, "hist": None, "emb": None, "embv": None, "error": None}
+    data = None
     try:
-        with Image.open(path) as im:
+        if path.stat().st_size <= READ_ONCE_MAX: data = path.read_bytes()      # one read over the network / OneDrive instead of two
+    except OSError:
+        data = None
+    out = {"sha256": hashlib.sha256(data).hexdigest() if data is not None else imgu.sha256_file(path), "phash": None, "dhash": None, "ahash": None, "sig": None, "hist": None, "emb": None, "embv": None, "error": None}
+    try:
+        src = io.BytesIO(data) if data is not None else path
+        with Image.open(src) as im:
             try:
                 im.draft("RGB", (256, 256))
             except Exception:
@@ -62,7 +71,7 @@ def compute_hashes(path: Path) -> dict:
             hist = np.bincount(hsv[:, 0] * 16 + hsv[:, 1] * 4 + hsv[:, 2], minlength=64).astype(np.float32); hist /= hist.sum()
             out["hist"] = hist.astype(np.float16).tobytes()
     except Exception as e:                      # corrupt / unsupported: still usable for exact matching
-        out["error"] = f"{type(e).__name__}: {e}"[:160]
+        out["error"] = f"{type(e).__name__}: {e}".replace(repr(src) if data is not None else "\0", repr(str(path)))[:160]
     return out
 
 
@@ -659,19 +668,22 @@ class ScanManager:
                     return {**f, **compute_hashes(Path(f["path"]))}
                 except OSError as e:
                     return {**f, "sha256": None, "error": str(e)[:160]}
-            fresh = []
-            with ThreadPoolExecutor(max_workers=4) as ex:
-                for r in ex.map(work, todo):
-                    s.done += 1
-                    if r is None: continue
-                    if r.get("sha256") is None or r.get("error"):
-                        s.errors += 1
-                        if s.errors <= 40: log.warning("scan #%s could not fully read %s: %s", s.id, r.get("path"), r.get("error"))
-                    if r.get("sha256"): fresh.append(r)
-                    records.append(r)
+            with ThreadPoolExecutor(max_workers=HASH_THREADS) as ex:
+                for c0 in range(0, len(todo), HASH_CHUNK):          # chunk by chunk: what is done is saved at once, so Stop or a crash loses nothing
+                    fresh = []
+                    for r in ex.map(work, todo[c0:c0 + HASH_CHUNK]):
+                        s.done += 1
+                        if r is None: continue
+                        if r.get("sha256") is None or r.get("error"):
+                            s.errors += 1
+                            if s.errors <= 40: log.warning("scan #%s could not fully read %s: %s", s.id, r.get("path"), r.get("error"))
+                        if r.get("sha256") and not r.get("error"): fresh.append(r)     # never remember a picture that failed to read: it must be tried again next time
+                        records.append(r)
+                    if fresh: self.db.put_hashes(fresh)
+                    if s.cancel.is_set(): break
             if s.cancel.is_set():
+                log.info("scan #%s stopped; %d of %d pictures were already saved, the next scan continues from there", s.id, s.done, s.total)
                 s.status = "cancelled"; return
-            self.db.put_hashes(fresh)
             good = [r for r in records if r.get("sha256")]
             s.distinct = len({r["sha256"] for r in good}); s.current = ""
             log.info("scan #%s hashed: %d readable, %d distinct, %d problems", s.id, len(good), s.distinct, s.errors)

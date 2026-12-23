@@ -61,6 +61,7 @@ def main() -> int:
     os.environ["DIF_THUMB_DIR"] = str(data / "thumbnails")
     os.environ["DIF_CACHE_DIR"] = str(data / "cache")
     os.environ.setdefault("DIF_LOG_FILE", str(data / "clonex.log"))   # the one log file
+    os.environ["DIF_APP_VERSION"] = version                       # so the log says which CloneX version ran
     os.environ.setdefault("DIF_DEEP", "0")                       # the optional DINOv2 check needs PyTorch, which is not shipped
     dist = bundled("frontend_dist")
     if dist.is_dir():

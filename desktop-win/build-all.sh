@@ -16,11 +16,19 @@ stage() { local t0=$SECONDS; report "start $1" | tee -a dist/build-report.txt; s
 REPO="${CLONEX_REPO:-${GITHUB_REPOSITORY:-thivyashree710-ui/CloneX}}"
 EB="npx electron-builder --publish never --x64"
 [ -n "$REPO" ] && EB="$EB --config.publish.provider=github --config.publish.owner=${REPO%/*} --config.publish.repo=${REPO#*/}"
+# Windows needs Electron's Windows files. Use the copy already on this PC (no network); download only if there is none.
+ELV=$(node -p "require('./node_modules/electron/package.json').version")
+WINZIP=$(ls ~/.cache/electron/*/electron-v${ELV}-win32-x64.zip 2>/dev/null | head -1 || true)
+WINOPT=""
+if [ -n "$WINZIP" ]; then
+  [ -d cache/electron-win ] || { mkdir -p cache/electron-win; unzip -q "$WINZIP" -d cache/electron-win; }
+  WINOPT="--config.electronDist=cache/electron-win --config.electronVersion=$ELV"
+fi
 [ "$WHAT" = linux ] || { [ -d build/backend/app_root ] || stage "windows engine" ./build.sh engine
-  stage "windows installer" $EB --win nsis
-  stage "windows zip" $EB --win zip; }
+  stage "windows installer" $EB --win nsis $WINOPT
+  stage "windows zip" $EB --win zip $WINOPT; }
 [ "$WHAT" = win ] || { [ -x build/linux-backend/python/bin/python3 ] || stage "linux engine" ./build-linux.sh engine
-  stage "linux AppImage" $EB --linux AppImage
+  stage "linux AppImage" $EB --linux AppImage --config.electronDist=node_modules/electron/dist --config.electronVersion=$(node -p "require('./node_modules/electron/package.json').version")
   stage "linux deb" tools/make-deb.sh; }
 stage "checksums" node tools/checksums.mjs
 echo; echo "== files"; ls -la dist | grep -E "CloneX-|SHA256"; echo "== report: dist/build-report.txt"

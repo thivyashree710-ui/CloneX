@@ -24,10 +24,11 @@ Lib\site-packages
 import site
 PTH
 cp -r "$ROOT/backend/app" "$B/app_root/app"; cp "$ROOT/backend/desktop_server.py" "$B/app_root/"
-cp "$ROOT/desktop/VERSION" "$B/app_root/VERSION"; cp -r "$ROOT/frontend/dist" "$B/app_root/frontend_dist"
+node -p "require('./package.json').version" > "$B/app_root/VERSION"; cp -r "$ROOT/frontend/dist" "$B/app_root/frontend_dist"
 find "$B" -name "__pycache__" -type d -prune -exec rm -rf {} +
 rm -rf "$B/app_root/app/services/suggest.py.bak" 2>/dev/null || true
-find "$B/python/Lib/site-packages" -type d \( -name tests -o -name test \) -prune -exec rm -rf {} + 2>/dev/null || true
+# NOTE: never delete "tests" folders from site-packages: numpy imports numpy/_core/tests at run time (removing it broke every scan on Windows in 0.1.2/0.1.3).
+[ -d "$B/python/Lib/site-packages/numpy/_core/tests" ] || { echo "ERROR: numpy/_core/tests is missing from the engine"; exit 1; }
 echo "   engine size: $(du -sh "$B" | cut -f1)"
 [ "${1:-}" = "engine" ] && exit 0
 

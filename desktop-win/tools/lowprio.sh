@@ -18,7 +18,8 @@ report() { # report <label>
   printf '[%s] %s | load %s | disk free %s | swap used %s\n' "$(date +%H:%M:%S)" "$1" "$(cut -d' ' -f1-3 /proc/loadavg)" \
     "$(df -h --output=avail "$HERE" | tail -1 | tr -d ' ')" "$(free -h | awk '/Swap/{print $3}')"
 }
-prune_python_tree() { # prune_python_tree <dir>  (only our own build folders, never user data)
-  find "$1" -type d \( -name __pycache__ -o -name tests -o -name test -o -name idlelib -o -name tkinter -o -name turtledemo -o -name ensurepip \) -prune -exec rm -rf {} + 2>/dev/null || true
+prune_python_tree() { # prune_python_tree <python dir>  (our own build folder only). Never touches site-packages "tests" folders: numpy needs numpy/_core/tests at run time.
+  find "$1" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
+  for d in test idlelib tkinter turtledemo ensurepip; do rm -rf "$1"/lib/python3.*/"$d" 2>/dev/null || true; done     # Python's own standard-library extras only
   find "$1" -type f \( -name '*.pyi' -o -name '*.pyc' \) -delete 2>/dev/null || true
 }

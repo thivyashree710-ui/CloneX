@@ -34,7 +34,7 @@ def setup() -> None:
         root.critical("uncaught error", exc_info=(t, v, tb))
     sys.excepthook = hook
     threading.excepthook = lambda a: root.critical("uncaught error in thread %s", getattr(a.thread, "name", "?"), exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
-    root.info("=== CloneX engine starting ===")
+    root.info("=== CloneX engine starting (version %s) ===", os.environ.get("DIF_APP_VERSION", "dev"))
     root.info("system: %s | python %s | machine %s | cpus %s", platform.platform(), sys.version.split()[0], platform.machine(), os.cpu_count())
     for mod in ("numpy", "PIL", "imagehash", "scipy", "cv2", "fastapi", "uvicorn", "pydantic"):
         try:
