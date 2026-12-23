@@ -34,11 +34,18 @@ jobs:
         run: |
           V=$(node -p "require('./desktop-win/package.json').version")
           [ "v$V" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} does not match desktop-win/package.json version $V"; exit 1; }
+      - name: Install web page tools
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
       - name: Build Windows x64 (installer + zip)
         working-directory: desktop-win
+        env:
+          MIN_FREE_GB: "5"
         run: ./build.sh
       - name: Build Linux x64 (AppImage + .deb)
         working-directory: desktop-win
+        env:
+          MIN_FREE_GB: "5"
         run: ./build-linux.sh
       # --- Future signing (OFF until you add a certificate) -------------------------------------------------------
       # Add repository secrets WIN_CSC_LINK (base64 of your .pfx) and WIN_CSC_KEY_PASSWORD, then uncomment this step

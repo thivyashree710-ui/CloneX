@@ -19,7 +19,10 @@ desktop/
 # builds that old shell, so it is not part of the release
 .github/workflows/desktop.yml
 desktop-win/node_modules/
-desktop-win/build/
+# only the generated engines are ignored; the icon and installer pictures in desktop-win/build/ must be in the repository
+desktop-win/build/backend/
+desktop-win/build/linux-backend/
+desktop-win/build/icon.ico
 desktop-win/dist/
 desktop-win/cache/
 desktop-win/package.json.tmp
