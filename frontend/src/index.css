@@ -1,0 +1,108 @@
+@import "tailwindcss";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+/* ---------- Design system: "contact sheet" ----------
+   The product is a light table for sorting pictures, so the interface stays neutral and quiet and lets the pictures carry the colour.
+   Surfaces: canvas (the floor) < side / panel / card (separated by hairlines); mat = the tone behind every picture, a step darker than the floor so thumbnails lift off it.
+   Selection is an ink ring, focus is blue, delete marks are red, and the ONE accent, safelight amber, only marks "where you are" (open group, active tab, progress).
+   Text: ink / ink-dim / ink-faint all pass WCAG AA on every surface in both themes (checked below the tokens).
+   Two themes: Paper (light, default) and Darkroom (dark). The tokens are plain CSS variables, so every utility follows the theme. */
+@theme {
+  --color-canvas: #f2f2f3;
+  --color-side: #f8f8f9;
+  --color-panel: #ffffff;
+  --color-card: #ffffff;
+  --color-card-hi: #ececee;
+  --color-mat: #e3e3e6;
+  --color-line: #dcdcdf;
+  --color-line-strong: #a4a4ab;
+  --color-ink: #0b0b0c;
+  --color-ink-dim: #46464c;
+  --color-ink-faint: #65656d;
+  --color-focus: #1a5fd0;
+  --color-danger: #c62828;
+  --color-ok: #17753a;
+  --color-warn: #8f5200;
+  --color-accent: #0b0b0c;          /* fills: progress, the open-group bar */
+  --color-accent-ink: #0b0b0c;      /* accent as text on light surfaces (6:1) */
+  --color-accent-soft: #ececee;     /* quiet tint behind the open group */
+  --color-on-accent: #ffffff;       /* text on an amber fill */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  --radius-xs: 3px; --radius-sm: 5px; --radius-md: 8px; --radius-lg: 12px;
+  --shadow-card: 0 1px 1px rgb(16 20 22 / 0.05), 0 0 0 1px rgb(16 20 22 / 0.02);
+  --shadow-pop: 0 2px 4px rgb(16 20 22 / 0.08), 0 14px 36px rgb(16 20 22 / 0.18);
+  --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+html[data-theme="dark"] {
+  --color-canvas: #0e0f0f;
+  --color-side: #151616;
+  --color-panel: #151616;
+  --color-card: #151616;
+  --color-card-hi: #1f2021;
+  --color-mat: #0a0a0a;
+  --color-line: #282a29;
+  --color-line-strong: #4a4c4d;
+  --color-ink: #ffffff;
+  --color-ink-dim: #b4b9bd;
+  --color-ink-faint: #8c9094;
+  --color-focus: #78a9ff;
+  --color-danger: #ff9a8f;
+  --color-ok: #3ecf8e;
+  --color-warn: #ffb04a;
+  --color-accent: #ffffff;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: #26272a;
+  --color-on-accent: #0b0b0c;
+  --shadow-card: 0 1px 1px rgb(0 0 0 / 0.4);
+  --shadow-pop: 0 2px 4px rgb(0 0 0 / 0.4), 0 16px 40px rgb(0 0 0 / 0.55);
+}
+
+:root { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+html, body, #root { height: 100%; }
+html, body, #root { overflow: hidden; overscroll-behavior: none; }
+body {
+  background: var(--color-canvas); color: var(--color-ink); font-family: var(--font-sans); font-size: 14px; line-height: 1.5;
+  overflow: hidden; -webkit-font-smoothing: antialiased; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--color-line-strong) 70%, transparent) transparent; }
+::selection { background: color-mix(in srgb, var(--color-focus) 28%, transparent); color: var(--color-ink); }
+button { font: inherit; touch-action: manipulation; }
+input, select { font: inherit; color: inherit; }
+select { background-color: var(--color-card); color: var(--color-ink); }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+:focus:not(:focus-visible) { outline: none; }
+h1, h2, h3 { font-weight: 600; letter-spacing: -0.012em; text-wrap: balance; }
+.tabular { font-variant-numeric: tabular-nums; }
+.mono { font-variant-numeric: tabular-nums; }  /* file names use the same sans font as everything else */
+.skip-link { position: fixed; top: -48px; left: 8px; z-index: 100; background: var(--color-ink); color: var(--color-canvas); padding: 6px 12px; border-radius: var(--radius-sm); font-weight: 600; transition: top 120ms var(--ease-out); }
+.skip-link:focus { top: 8px; }
+kbd { font-family: var(--font-mono); font-size: 12px; border: 1px solid var(--color-line); border-bottom-width: 2px; border-radius: var(--radius-xs); padding: 0 5px; color: var(--color-ink-dim); background: var(--color-canvas); }
+
+/* Motion answers an action (open, confirm); it never plays on its own. Opacity/transform only, explicit properties, no `transition: all`. */
+@keyframes pop-in { from { opacity: 0; transform: translateY(4px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.anim-pop { animation: pop-in 170ms var(--ease-out-expo) both; transform-origin: top left; }
+.anim-fade { animation: fade-in 140ms var(--ease-out) both; }
+.anim-toast { animation: toast-in 200ms var(--ease-out-expo) both; }
+.t-colors { transition-property: background-color, border-color, color, box-shadow, opacity; transition-duration: 140ms; transition-timing-function: var(--ease-out); }
+.t-press:active:not(:disabled) { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+
+/* The desktop app draws its own title bar: this strip moves the window, the buttons and boxes inside it still click. */
+[data-tauri-drag-region] { -webkit-app-region: drag; }
+[data-tauri-drag-region] button, [data-tauri-drag-region] input, header [role="menubar"], [role="menubar"] button { -webkit-app-region: no-drag; }

@@ -1,0 +1,131 @@
+{
+  "name": "clonex",
+  "productName": "CloneX",
+  "version": "0.1.2",
+  "description": "CloneX: find duplicate pictures and sort them into classes. Everything stays on this PC.",
+  "author": {
+    "name": "CloneX"
+  },
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64 --publish never",
+    "dist:linux": "./build-linux.sh",
+    "checksums": "node tools/checksums.mjs"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.clonex.desktop",
+    "productName": "CloneX",
+    "copyright": "Copyright © 2026 CloneX",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "error.html",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/backend",
+        "to": "backend"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signExecutable": false,
+      "requestedExecutionLevel": "asInvoker",
+      "legalTrademarks": "CloneX"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "CloneX",
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "uninstallDisplayName": "CloneX",
+      "menuCategory": "CloneX",
+      "runAfterFinish": true,
+      "createStartMenuShortcut": true
+    },
+    "artifactName": "CloneX-${version}-windows-x64.${ext}",
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "build/icon.png",
+      "category": "Graphics",
+      "synopsis": "Find duplicate pictures and sort them into classes",
+      "maintainer": "CloneX <noreply@clonex.invalid>",
+      "vendor": "CloneX",
+      "artifactName": "CloneX-${version}-linux-x64.${ext}",
+      "desktop": {
+        "entry": {
+          "Name": "CloneX",
+          "Comment": "Find duplicate pictures and sort them into classes",
+          "Keywords": "duplicates;pictures;photos;"
+        }
+      },
+      "extraResources": [
+        {
+          "from": "build/linux-backend",
+          "to": "backend"
+        }
+      ]
+    },
+    "extraMetadata": {
+      "description": "CloneX: find duplicate pictures and sort them into classes. Everything stays on this PC."
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0"
+      ],
+      "packageCategory": "graphics"
+    },
+    "appImage": {
+      "artifactName": "CloneX-${version}-linux-x64.AppImage"
+    }
+  },
+  "license": "UNLICENSED",
+  "homepage": "https://github.com/",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}

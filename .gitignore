@@ -1,0 +1,26 @@
+.venv/
+node_modules/
+frontend/dist/
+data/
+thumbnails/*
+cache/*
+!thumbnails/.gitkeep
+!cache/.gitkeep
+__pycache__/
+*.pyc
+
+# --- CloneX release repository: nothing private, nothing generated ---
+.env
+*.log
+*.sqlite3
+design/
+# the old Tauri shell, replaced by desktop-win/
+desktop/
+# builds that old shell, so it is not part of the release
+.github/workflows/desktop.yml
+desktop-win/node_modules/
+desktop-win/build/
+desktop-win/dist/
+desktop-win/cache/
+desktop-win/package.json.tmp
+frontend/node_modules/

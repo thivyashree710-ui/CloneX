@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f2f2f3" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23151616'></rect><g fill='none' stroke='white' stroke-width='8' transform='translate(0 8)'><path d='M30 10H17a5 5 0 0 0-5 5v18a5 5 0 0 0 5 5h13'></path><path d='M35 10l19 28' opacity='.6'></path><path d='M54 10L35 38'></path></g></svg>" />
+    <script>
+      /* pick the saved theme before the first paint, so a dark user never sees a white flash */
+      try { var t = JSON.parse(localStorage.getItem("dif.theme") || '"light"'); if (t === "system") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; document.documentElement.dataset.theme = t === "dark" ? "dark" : "light"; } catch (e) {}
+    </script>
+    <title>CloneX &bull; Duplicate Finder</title>
+  </head>
+  <body>
+    <a href="#workspace" class="skip-link">Skip to images</a>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

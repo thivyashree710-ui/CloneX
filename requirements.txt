@@ -1,0 +1,14 @@
+# Phase 1 (browser, thumbnails, API)
+fastapi>=0.110
+uvicorn[standard]>=0.29
+Pillow>=10.0
+numpy>=1.24
+# Phase 2+ (duplicate engine)
+imagehash>=4.3
+opencv-python-headless>=4.8
+scikit-image>=0.21
+# Tests
+pytest>=8.0
+httpx>=0.27
+# Optional advanced similarity (Phase 4) - not required to run:
+#   torch, transformers (DINOv2), faiss-cpu
