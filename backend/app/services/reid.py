@@ -14,7 +14,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-MODEL = Path(os.environ.get("DIF_REID_MODEL", Path(__file__).resolve().parents[3] / "data/models/osnet_ain_x1_0_vehicle_reid.onnx"))
+_NAME = "data/models/osnet_ain_x1_0_vehicle_reid.onnx"
+_HERE = Path(__file__).resolve()
+# parents[3]: the source folder (<project>/data/models). parents[2]: the Windows/Linux app (<app_root>/data/models, next to the app folder).
+MODEL = Path(os.environ.get("DIF_REID_MODEL") or next((p for p in (_HERE.parents[3] / _NAME, _HERE.parents[2] / _NAME) if p.is_file()), _HERE.parents[3] / _NAME))
 SIZE = 208
 BATCH = 16
 

@@ -183,9 +183,46 @@ class Embedder:
     def available(cls) -> str | None:
         """None if usable, otherwise the reason it is not."""
         if cls._failed: return cls._failed
-        if importlib.util.find_spec("torch") is None: return "PyTorch is not installed (the Windows and Linux apps do not include it)"
+        if cls._ov_path(cls.RES): return None                      # the app's own copy of the model (OpenVINO), used when PyTorch is not installed
+        if importlib.util.find_spec("torch") is None: return "PyTorch is not installed and the app has no OpenVINO copy of the DINOv2 model"
         if not cls.REPO.is_dir() or not cls.CKPT.is_file(): return "the DINOv2 model is not on this computer"
         return None
+
+    _ov: dict = {}
+    @classmethod
+    def _ov_path(cls, res: int):
+        """The OpenVINO copy of the model for this picture size, when it should be used: PyTorch is not installed (the Windows/Linux apps), or DIF_DINO_OV=1 forces it."""
+        if importlib.util.find_spec("torch") is not None and os.environ.get("DIF_DINO_OV") != "1": return None
+        here = Path(__file__).resolve(); name = f"data/models/dinov2_vits14_{res}.xml"
+        for p in ([Path(os.environ["DIF_DINO_DIR"]) / f"dinov2_vits14_{res}.xml"] if os.environ.get("DIF_DINO_DIR") else []) + [here.parents[3] / name, here.parents[2] / name]:
+            if p.is_file() and p.with_suffix(".bin").is_file(): return p
+        return None
+
+    @classmethod
+    def _embed_ov(cls, paths, cancel, tick, res):
+        import openvino as ov
+        with cls._lock:
+            if res not in cls._ov: cls._ov[res] = ov.Core().compile_model(str(cls._ov_path(res)), "CPU", {"INFERENCE_NUM_THREADS": cls.THREADS, "PERFORMANCE_HINT": "LATENCY"})
+        c = cls._ov[res]; out: dict[str, np.ndarray] = {}
+        mean = np.array([0.485, 0.456, 0.406], np.float32); std = np.array([0.229, 0.224, 0.225], np.float32)
+        for i in range(0, len(paths), 16):
+            if cancel is not None and cancel.is_set(): raise InterruptedError()
+            batch, ok = [], []
+            for p in paths[i:i + 16]:
+                try:
+                    with Image.open(p) as im:
+                        try: im.draft("RGB", (2 * res, 2 * res))
+                        except Exception: pass
+                        a = (np.asarray(ImageOps.exif_transpose(im).convert("RGB").resize((res, res), Image.BICUBIC), np.float32) / 255 - mean) / std
+                    batch.append(a.transpose(2, 0, 1)); ok.append(p)
+                except Exception:
+                    continue
+            if batch:
+                f = np.array(c(np.stack(batch).astype(np.float32))[0], np.float32)
+                f /= np.linalg.norm(f, axis=1, keepdims=True) + 1e-9
+                for p, v in zip(ok, f): out[p] = v
+            tick(len(paths[i:i + 16]))
+        return out
 
     @classmethod
     def _load(cls):
@@ -199,6 +236,7 @@ class Embedder:
 
     @classmethod
     def embed(cls, paths: list[str], cancel: threading.Event | None = None, tick=lambda n: None, res: int | None = None) -> dict[str, np.ndarray]:
+        if cls._ov_path(res or cls.RES): return cls._embed_ov(paths, cancel, tick, res or cls.RES)
         import torch
         model = cls._load(); out: dict[str, np.ndarray] = {}
         mean = np.array([0.485, 0.456, 0.406], np.float32); std = np.array([0.229, 0.224, 0.225], np.float32)

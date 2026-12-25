@@ -24,8 +24,9 @@ Lib\site-packages
 import site
 PTH
 cp -r "$ROOT/backend/app" "$B/app_root/app"; cp "$ROOT/backend/desktop_server.py" "$B/app_root/"
-mkdir -p "$B/app_root/data/models"; for M in "$HERE/models/osnet_ain_x1_0_vehicle_reid.onnx" "$ROOT/data/models/osnet_ain_x1_0_vehicle_reid.onnx"; do [ -f "$M" ] && { cp "$M" "$B/app_root/data/models/"; break; }; done   # the Same-vehicle Re-ID model (reid.py looks in <app_root>/data/models)
+mkdir -p "$B/app_root/data/models"; cp "$HERE"/models/* "$B/app_root/data/models/"   # Re-ID model + OpenVINO copies of DINOv2 (reid.py / Embedder look in <app_root>/data/models)
 [ -f "$B/app_root/data/models/osnet_ain_x1_0_vehicle_reid.onnx" ] || echo "   NOTE: no Re-ID model found, so this build has no Same-vehicle matching"
+[ -f "$B/app_root/data/models/dinov2_vits14_224.xml" ] || echo "   NOTE: no DINOv2 copy found, so this build has no second-model check"
 node -p "require('./package.json').version" > "$B/app_root/VERSION"; cp -r "$ROOT/frontend/dist" "$B/app_root/frontend_dist"
 find "$B" -name "__pycache__" -type d -prune -exec rm -rf {} +
 rm -rf "$B/app_root/app/services/suggest.py.bak" 2>/dev/null || true
