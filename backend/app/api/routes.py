@@ -4,10 +4,11 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from ..core.config import IMAGE_EXTENSIONS
-from ..models.schemas import DeleteBody, ExportLabelsBody, ExportZipBody, MkdirBody, MoveBody, PathBody, RenameBody, ScanBody
+from ..models.schemas import DeleteBody, ExportLabelsBody, ExportZipBody, MkdirBody, MoveBody, NeverBody, PathBody, RenameBody, ScanBody
 from ..services import filesystem as fs
 from ..utils import images as imgu
 from ..services import duplicates as dup
+from ..services import similar as sim
 from ..services import fileops
 from .deps import get_roots, safe_path
 from ..core.security import authenticated, is_this_computer, local_admin
@@ -236,6 +237,7 @@ def _mgr(request: Request) -> dup.ScanManager:
     st = request.app.state
     if not hasattr(st, "scans"):
         st.scans = dup.ScanManager(st.db, st.settings.deep_enabled)
+        st.scans.suggester = getattr(st, "suggester", None)
     return st.scans
 
 
@@ -252,9 +254,20 @@ def start_scan(body: ScanBody, request: Request, roots=Depends(get_roots)):
     if not folder.is_dir():
         raise HTTPException(400, "not a folder")
     try:
-        return _mgr(request).start(folder, body.recursive, body.sensitivity, body.thorough, body.apart, body.force).public()
+        return _mgr(request).start(folder, body.recursive, body.sensitivity, body.thorough, body.apart, body.force, {"rotations": body.rotations, "min_kb": body.min_kb, "max_kb": body.max_kb}).public()
     except RuntimeError as e:
         raise HTTPException(409, str(e))
+
+
+@router.get("/never-group")
+def never_list(request: Request):
+    return request.app.state.db.never_list()
+
+
+@router.post("/never-group")
+def never_set(body: NeverBody, request: Request, roots=Depends(get_roots)):
+    request.app.state.db.never_set([str(safe_path(p, roots)) for p in body.paths], body.on)
+    return {"ok": True}
 
 
 @router.get("/scan/latest")
@@ -262,7 +275,7 @@ def latest_scan(request: Request, path: str | None = None, roots=Depends(get_roo
     if path:
         path = str(safe_path(path, roots))
     mgr = _mgr(request)
-    s = mgr.active() or mgr.latest(path)
+    s = mgr.active(path) or mgr.latest(path)
     return s.public() if s else None
 
 
@@ -744,3 +757,31 @@ def undo_op(op_id: int, request: Request, roots=Depends(get_roots)):
 @router.get("/ops")
 def list_ops(request: Request):
     return request.app.state.db.list_ops()
+
+
+# ---- Find Similar Vehicles: a background search, polled by the page ---------------------------------
+@router.post("/similar")
+def start_similar(body: dict, request: Request, roots=Depends(get_roots)):
+    import threading, uuid
+    def clean(v):
+        if not isinstance(v, list) or len(v) > 20000: raise HTTPException(400, "bad list of pictures")
+        return [str(safe_path(str(x), roots)) for x in v]
+    queries, pool = clean(body.get("queries")), clean(body.get("pool"))
+    st = request.app.state
+    jobs = getattr(st, "similar_jobs", None)
+    if jobs is None: jobs = st.similar_jobs = {}
+    for k in list(jobs)[:-9]: jobs.pop(k, None)
+    jid = uuid.uuid4().hex[:12]; job = jobs[jid] = {"status": "running", "done": 0, "total": 1, "pairs": [], "error": None}
+    def tick(d, t): job["done"], job["total"] = d, max(1, t)
+    def run():
+        try: job["pairs"] = sim.find_similar(st.db, queries, pool, tick, None, getattr(st, "suggester", None)); job["status"] = "done"
+        except Exception as e: job["status"], job["error"] = "error", str(e) or type(e).__name__
+    threading.Thread(target=run, daemon=True).start()
+    return {"id": jid}
+
+
+@router.get("/similar/{jid}")
+def similar_status(jid: str, request: Request):
+    job = getattr(request.app.state, "similar_jobs", {}).get(jid)
+    if not job: raise HTTPException(404, "no such search")
+    return job

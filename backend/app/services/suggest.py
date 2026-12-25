@@ -9,6 +9,7 @@ EMB = Path(os.environ.get("DIF_VG_DIR", str(Path.home() / "vehicle_grouping"))) 
 
 
 class Suggester:
+    ref_name = EMB.name        # part of the saved-answer version, so a different reference set gives fresh answers
     def __init__(self) -> None:
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
@@ -32,6 +33,18 @@ class Suggester:
         if self._proc and self._proc.poll() is None:
             self._proc.kill()
         self._proc = None
+
+    def classify(self, paths: list[str]) -> dict:
+        """One answer per picture: {"each": [{"class","conf","second","second_conf"} or None, ...]}. Used by the "By vehicle type" scan."""
+        with self._lock:
+            if not self._start():
+                return {"error": self.error}
+            self._next += 1
+            try:
+                self._proc.stdin.write(json.dumps({"id": self._next, "paths": paths, "each": True}) + "\n"); self._proc.stdin.flush()
+                return json.loads(self._proc.stdout.readline() or '{"error":"the helper stopped"}')
+            except (OSError, ValueError):
+                self.stop(); return {"error": "the helper stopped"}
 
     def suggest(self, paths: list[str]) -> dict:
         with self._lock:                                                    # one group at a time (CPU only)

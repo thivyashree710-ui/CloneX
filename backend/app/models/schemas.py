@@ -10,10 +10,18 @@ class PathBody(BaseModel):
 class ScanBody(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     recursive: bool = False
-    sensitivity: Literal["strict", "balanced", "loose", "everything", "label", "folders"] = "balanced"
+    sensitivity: Literal["strict", "balanced", "loose", "samevehicle", "everything", "label", "folders", "vehicle", "dupeguru"] = "balanced"
     apart: bool = False              # never put pictures from different folders in one group (for class-sorted folders)
     force: bool = False              # True = scan again even when nothing changed since the saved scan
+    rotations: bool = False          # also match pictures turned 90 degrees (slower, more false matches)
+    min_kb: int = Field(default=0, ge=0)   # loader: skip files smaller than this many KB (0 = no limit)
+    max_kb: int = Field(default=0, ge=0)   # loader: skip files bigger than this many KB (0 = no limit)
     thorough: bool = True            # run every check in the chain; False = exact + hash look-alikes only (fast)
+
+
+class NeverBody(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=5000)
+    on: bool = True
 
 
 class MoveBody(BaseModel):

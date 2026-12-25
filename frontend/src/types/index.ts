@@ -11,7 +11,7 @@ export interface PickerListing { path: string; parent: string | null; dirs: { na
 export type SortKey = "name" | "size" | "mtime" | "type" | "folder";
 export type ViewMode = "grid" | "list";
 export interface Query { folder: string; recursive: boolean; sort: SortKey; order: "asc" | "desc"; ext: string[]; q: string }
-export type Sensitivity = "strict" | "balanced" | "loose" | "everything" | "label" | "folders";
+export type Sensitivity = "strict" | "balanced" | "loose" | "samevehicle" | "everything" | "label" | "folders" | "vehicle" | "dupeguru";
 export interface ScanStatus {
   id: number; folder: string; recursive: boolean; sensitivity: Sensitivity; status: "running" | "done" | "cancelled" | "error"; phase: "hashing" | "exact" | "hash" | "pixel" | "feature" | "deep" | "closest"; stage_done: number; stage_total: number; thorough: boolean; stage_groups: Record<string, number>;
   total: number; done: number; errors: number; message: string; paused: boolean; current: string; distinct: number; elapsed: number; started: number; finished: number | null;
@@ -19,4 +19,4 @@ export interface ScanStatus {
 }
 export interface DupMember { path: string; name: string; dir: string; ext: string; size: number; mtime_ns: number; width: number | null; height: number | null; sha256: string }
 export type DupStage = "exact" | "hash" | "pixel" | "feature" | "deep" | "closest";
-export interface DupGroup { id: number; method: "exact" | "near"; stage: DupStage; similarity: number; keep: string; members: DupMember[]; name?: string; folder?: string; rel?: string; auto?: boolean; hidden?: number }   // name: a group the person made by hand
+export interface DupGroup { id: number; method: "exact" | "near"; stage: DupStage; similarity: number; keep: string; members: DupMember[]; title?: string; name?: string; folder?: string; rel?: string; auto?: boolean; hidden?: number; hint?: number }   // name: a group the person made by hand

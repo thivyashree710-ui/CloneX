@@ -1,4 +1,4 @@
-# What the CloneX engine needs on Windows (Python 3.12, 64-bit). Same versions the app was tested with on Linux. No PyTorch: the AI class suggestions are left out of the exe.
+# What the CloneX engine needs on Windows (Python 3.12, 64-bit). Same versions the app was tested with on Linux. No PyTorch: the AI class suggestions are left out of the exe. OpenVINO runs the vehicle Re-ID model (Same vehicle mode).
 fastapi==0.162.5
 uvicorn==0.54.0
 h11==0.16.0
@@ -9,3 +9,4 @@ ImageHash==5.0.3
 PyWavelets==1.8.0
 scipy==1.15.3
 opencv-python-headless
+openvino==2026.4.1

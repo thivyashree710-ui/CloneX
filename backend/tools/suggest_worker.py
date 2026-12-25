@@ -43,7 +43,21 @@ def vote(sims):                                        # sims: (n_pics, n_ref) -
 
 for line in sys.stdin:
     try:
-        req = json.loads(line); ims = []
+        req = json.loads(line)
+        if req.get("each"):                            # one answer per picture (for the "By vehicle type" scan); None where a picture cannot be read
+            ims, idx = [], []
+            for k, p in enumerate(req["paths"]):
+                try:
+                    with Image.open(p) as im: ims.append(im.convert("RGB")); idx.append(k)
+                except Exception: pass
+            out = [None] * len(req["paths"])
+            if ims:
+                prob = vote(emb.embed_pil(ims) @ ref.T)
+                for k, row in zip(idx, prob):
+                    o = np.argsort(-row)
+                    out[k] = {"class": classes[o[0]], "conf": round(float(row[o[0]]), 3), "second": classes[o[1]] if len(o) > 1 else "", "second_conf": round(float(row[o[1]]), 3) if len(o) > 1 else 0.0}
+            say({"id": req["id"], "each": out}); continue
+        ims = []
         for p in req["paths"]:
             try:
                 with Image.open(p) as im: ims.append(im.convert("RGB"))

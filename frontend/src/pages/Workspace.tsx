@@ -20,10 +20,11 @@ import { useSuggest } from "../hooks/useSuggest";
 import { copyText } from "../services/clipboard";
 import { pathToCopy, type NetMap } from "../services/netpath";
 import { UploadDialog, type LocalPick } from "../components/UploadDialog";
-import { DuplicateFinder, ResultsBar, ScanInfo, ScanSetup, type GroupSort } from "../components/DuplicateFinder";
+import { category, DuplicateFinder, groupKey, ResultsBar, ScanInfo, ScanSetup, type Cat, type CatFilter, type GroupSort } from "../components/DuplicateFinder";
 import { clampThumb, GroupList, GroupPicker, type Preview } from "../components/GroupList";
 import { PreviewPanel } from "../components/PreviewPanel";
 import { NameDialog } from "../components/NameDialog";
+import { pairKey, SimilarDialog } from "../components/SimilarDialog";
 import { ContextMenu, type MenuItem } from "../components/ContextMenu";
 import { ShortcutsDialog } from "../components/ShortcutsDialog";
 import { drag } from "../services/dnd";
@@ -80,13 +81,13 @@ export function Workspace({ session }: { session: Session }) {
   const [mode, setMode] = useState<"gallery" | "duplicates" | "grouped">("gallery");
   const [section, setSection] = useState<"home" | "folders">("home");     // which page shows while no folder is open
   const [homeSearch, setHomeSearch] = useState("");
-  const [sensitivity, setSensitivity] = useState<Sensitivity>(() => loadPref("sensitivity", "balanced"));
+  const [sensitivity, setSensitivity] = useState<Sensitivity>(() => { const s = loadPref("sensitivity2", "strict"); return ["strict", "balanced", "loose", "samevehicle", "everything", "label"].includes(s) ? s : "strict"; });
   const [recursiveScan, setRecursiveScan] = useState(true);
   const [apart, setApart] = useState<boolean>(() => { try { return localStorage.getItem("dif.apart") === "1"; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem("dif.apart", apart ? "1" : "0"); } catch { /* private mode */ } }, [apart]);
   const [reviewId, setReviewId] = useState<number | null>(null);   // the group being compared
   const [keeps, setKeeps] = useState<Record<number, string>>({});
-  useEffect(() => savePref("sensitivity", sensitivity), [sensitivity]);
+  useEffect(() => savePref("sensitivity2", sensitivity), [sensitivity]);
   const pathsCache = useRef<{ key: string; paths: string[] } | null>(null);
 
   useEffect(() => savePref("view", view), [view]);
@@ -111,12 +112,26 @@ export function Workspace({ session }: { session: Session }) {
   useEffect(() => savePref("hideDone", hideDone), [hideDone]);
   const [sortBy, setSortBy] = useState<GroupSort>(() => { const v = loadPref<string>("groupSort", "scan"); return v === "most" || v === "fewest" || v === "nomatch" ? v : "scan"; });
   useEffect(() => savePref("groupSort", sortBy), [sortBy]);
+  const [catFilter, setCatFilter] = useState<CatFilter>(() => { const v = loadPref<string>("catFilter", "all"); return v === "dups" || v === "same" || v === "unsure" ? v : "all"; });
+  useEffect(() => savePref("catFilter", catFilter), [catFilter]);
+  // Groups the person approved as "same subject" (kept per folder, by their pictures, so a new scan finds them again).
+  const approvedKey = `approved:${query?.folder ?? ""}`;
+  const [approved, setApproved] = useState<Set<string>>(new Set());
+  useEffect(() => { try { setApproved(new Set(JSON.parse(localStorage.getItem(approvedKey) ?? "[]") as string[])); } catch { setApproved(new Set()); } }, [approvedKey]);
+  const approveGroup = useCallback((g: DupGroup) => setApproved((a) => { const n = new Set(a).add(groupKey(g)); try { localStorage.setItem(approvedKey, JSON.stringify([...n])); } catch { /* full */ } return n; }), [approvedKey]);
+  // Groups the person rejected ("Not the same"): a fresh scan makes the same group again, so it is sent to No match again, never shown as a match.
+  const rejectedKey = `rejected:${query?.folder ?? ""}`;
+  const handledReject = useRef<Set<string>>(new Set());
+  useEffect(() => { handledReject.current = new Set(); }, [rejectedKey, scanner.scan?.status === "running"]);   // a new scan applies the rejections again
+  const rejectGroup = useCallback((g: DupGroup) => { try { const r = new Set(JSON.parse(localStorage.getItem(rejectedKey) ?? "[]") as string[]); r.add(groupKey(g)); localStorage.setItem(rejectedKey, JSON.stringify([...r])); } catch { /* full */ } handledReject.current.add(groupKey(g)); }, [rejectedKey]);
+  const catCounts = useMemo(() => { const c: Record<Cat, number> = { dups: 0, same: 0, unsure: 0, other: 0 }; groups.forEach((g) => { c[category(g, approved)]++; }); return c; }, [groups, approved]);
   const allVisible = useMemo(() => {
-    const list = hideDone ? groups.filter((g) => !custom.done.has(g.id)) : groups;
+    let list = hideDone ? groups.filter((g) => !custom.done.has(g.id)) : groups;
+    if (catFilter !== "all" && mode === "duplicates") list = list.filter((g) => category(g, approved) === catFilter);
     if (sortBy === "scan") return list;
     if (sortBy === "nomatch") return [...list.filter((g) => g.auto), ...list.filter((g) => !g.auto)];   // the pictures that matched nothing first, the rest in scan order
     return [...list].sort((a, b) => sortBy === "most" ? b.members.length - a.members.length || a.id - b.id : a.members.length - b.members.length || a.id - b.id);
-  }, [groups, hideDone, custom.done, sortBy]);
+  }, [groups, hideDone, custom.done, sortBy, catFilter, approved, mode]);
   // Groups you named (a class) move to the Grouped page by themselves; the Duplicates page keeps only what is still to sort, plus "No match".
   const visible = useMemo(() => allVisible.filter((g) => (mode === "grouped" ? !!g.name && !g.auto : !g.name || !!g.auto)), [allVisible, mode]);
   const pendingCount = useMemo(() => groups.filter((g) => !g.name && !g.auto).length, [groups]);
@@ -330,6 +345,7 @@ export function Workspace({ session }: { session: Session }) {
       { label: marked ? "Unselect" : "Select", kbd: "Space", onClick: () => setSelected((s) => { const n = new Set(s); if (marked) n.delete(path); else n.add(path); return n; }) },
       ...(!isKeep && !home.name && !home.folder ? [{ label: "Keep this one", onClick: () => setKeeps((k) => ({ ...k, [home.id]: path })) }] : []),
       { label: "Open full size", onClick: () => window.open(api.imageUrl(path), "_blank", "noopener") },
+      ...(!folders ? [{ label: "Never group this picture", onClick: () => { void api.neverGroup(ps).then(() => { markNoMatch(new Set(ps)); push("ok", "It will never be put in a group in later scans."); }).catch((er) => push("error", String(er instanceof Error ? er.message : er))); } }] : []),
       { divider: true },
       { label: "Delete", kbd: "Del", danger: true, onClick: () => deleteCurrent(ps) }] });
   };
@@ -454,6 +470,74 @@ export function Workspace({ session }: { session: Session }) {
     const auto = groups.find((g) => g.auto), n = auto ? custom.moveInto(auto.id, ps) : custom.moveTo("No match", ps);
     if (n) { setSelected((x) => { const z = new Set(x); ps.forEach((q) => z.delete(q)); return z; }); push("ok", `Put ${plural(n)} in No match. Ctrl+Z undoes it.`); }
   }, [groups, custom, push]);
+  useEffect(() => {
+    if (scanner.scan?.status !== "done" || mode !== "duplicates") return;
+    let rej: Set<string>; try { rej = new Set(JSON.parse(localStorage.getItem(rejectedKey) ?? "[]") as string[]); } catch { return; }
+    const hit = groups.filter((g) => category(g, new Set()) !== "other" && rej.has(groupKey(g)) && !handledReject.current.has(groupKey(g)));
+    if (!hit.length) return;
+    hit.forEach((g) => handledReject.current.add(groupKey(g)));
+    markNoMatch(new Set(hit.flatMap((g) => g.members.map((m) => m.path))));
+  }, [groups, scanner.scan?.status, mode, rejectedKey, markNoMatch]);
+  // Find Similar Vehicles: pairs the person approved or rejected, kept per folder like the group approvals, and applied again after every scan.
+  const pairsKey = `pairs:${query?.folder ?? ""}`;
+  const [pairs, setPairs] = useState<{ ok: string[][]; no: string[][] }>({ ok: [], no: [] });
+  useEffect(() => { try { const v = JSON.parse(localStorage.getItem(pairsKey) ?? "null"); setPairs({ ok: v?.ok ?? [], no: v?.no ?? [] }); } catch { setPairs({ ok: [], no: [] }); } }, [pairsKey]);
+  const savePairs = useCallback((n: { ok: string[][]; no: string[][] }) => { setPairs(n); try { localStorage.setItem(pairsKey, JSON.stringify(n)); } catch { /* full */ } }, [pairsKey]);
+  const [similarOpen, setSimilarOpen] = useState(false);
+  const okPairs = useMemo(() => new Set(pairs.ok.map(([a, b]) => pairKey(a, b))), [pairs]);
+  const noPairs = useMemo(() => new Set(pairs.no.map(([a, b]) => pairKey(a, b))), [pairs]);
+  /** Put the two pictures in one group: into the real group one of them is already in, else into a new "Same vehicle" group. Returns false when nothing needed doing. */
+  const joinPair = useCallback((a: string, b: string): boolean => {
+    const ga = groups.find((g) => g.members.some((m) => m.path === a)), gb = groups.find((g) => g.members.some((m) => m.path === b));
+    if (!ga || !gb || (ga.id === gb.id && !ga.auto)) return false;      // two pictures that are both in No match still need a group of their own
+    const real = (g: DupGroup) => !g.auto && !g.folder;
+    if (real(ga)) return custom.moveInto(ga.id, new Set([b])) > 0;
+    if (real(gb)) return custom.moveInto(gb.id, new Set([a])) > 0;
+    const n = groups.filter((g) => g.name && /^Same vehicle \d+$/.test(g.name)).length + 1;
+    return custom.moveTo(`Same vehicle ${n}`, new Set([a, b])) > 0;
+  }, [groups, custom]);
+  const approvePair = useCallback((a: string, b: string) => { savePairs({ ...pairs, ok: [...pairs.ok, [a, b]] }); handledPair.current.add(pairKey(a, b)); if (joinPair(a, b)) push("ok", "Put the two pictures in one group. Ctrl+Z undoes the move."); }, [pairs, savePairs, joinPair, push]);
+  /** Look-alike pairs -> groups. A No match picture joins the real group it looks most like; groups of the same-looking vehicle (Re-ID 80%+) merge; No match look-alikes make a "Looks alike N" group. */
+  const approveMany = useCallback((list: { a: string; b: string; reid: number }[]) => {
+    const real = (g: DupGroup) => !g.auto && !g.folder, home = new Map<string, DupGroup>();
+    groups.forEach((g) => g.members.forEach((m) => home.set(m.path, g)));
+    const node = (path: string) => { const g = home.get(path); return g && real(g) ? `g${g.id}` : `p${path}`; };
+    const up = new Map<string, string>(); const root = (x: string): string => { let r = x; while ((up.get(r) ?? r) !== r) r = up.get(r)!; return r; };
+    list.forEach(({ a, b, reid }) => { const A = node(a), B = node(b); if (A === B) return; if (A[0] === "g" && B[0] === "g" && reid < 0.8) return; up.set(root(A), root(B)); });
+    const comps = new Map<string, string[]>(); [...new Set(list.flatMap((x) => [node(x.a), node(x.b)]))].forEach((x) => { const r = root(x); (comps.get(r) ?? comps.set(r, []).get(r)!).push(x); });
+    let n = groups.filter((g) => g.name && /^Looks alike \d+$/.test(g.name)).length, joined = 0, merged = 0, made = 0;
+    comps.forEach((nodes) => {
+      const gs = nodes.filter((x) => x[0] === "g").map((x) => groups.find((g) => g.id === Number(x.slice(1)))!).filter(Boolean).sort((p, q) => q.members.length - p.members.length);
+      const pics = new Set(nodes.filter((x) => x[0] === "p").map((x) => x.slice(1)));
+      if (gs.length) {
+        const to = gs[0].id;
+        gs.slice(1).forEach((g) => { const k = custom.moveInto(to, new Set(g.members.map((m) => m.path))); if (k) merged += 1; });
+        joined += custom.moveInto(to, pics);
+      } else if (pics.size > 1) { n += 1; if (custom.moveTo(`Looks alike ${n}`, pics) > 0) made += 1; }
+    });
+    push("ok", joined || merged || made ? `${joined} No match picture${joined === 1 ? "" : "s"} joined a group, ${merged} group${merged === 1 ? "" : "s"} merged, ${made} new "Looks alike" group${made === 1 ? "" : "s"}. Check them. Ctrl+Z undoes it.` : "Nothing to group.");
+  }, [groups, custom, push]);
+  /** Looser: each No match picture joins the real group it looks most like (best pair wins), even when it is only the same type of vehicle. */
+  const attachMany = useCallback((list: { a: string; b: string; reid: number }[]) => {
+    const real = (g: DupGroup) => !g.auto && !g.folder, home = new Map<string, DupGroup>();
+    groups.forEach((g) => g.members.forEach((m) => home.set(m.path, g)));
+    const best = new Map<string, { gid: number; reid: number }>();
+    list.forEach(({ a, b, reid }) => { for (const [x, y] of [[a, b], [b, a]]) { const gx = home.get(x), gy = home.get(y); if (gx?.auto && gy && real(gy) && reid > (best.get(x)?.reid ?? 0)) best.set(x, { gid: gy.id, reid }); } });
+    const by = new Map<number, Set<string>>(); best.forEach((v, path) => (by.get(v.gid) ?? by.set(v.gid, new Set()).get(v.gid)!).add(path));
+    let joined = 0; by.forEach((paths, gid) => { joined += custom.moveInto(gid, paths); });
+    push("ok", joined ? `${joined} No match picture${joined === 1 ? "" : "s"} joined the group they look most like. Check them. Ctrl+Z undoes it.` : "Nothing to attach.");
+  }, [groups, custom, push]);
+  const rejectPair = useCallback((a: string, b: string) => savePairs({ ...pairs, no: [...pairs.no, [a, b]] }), [pairs, savePairs]);
+  const handledPair = useRef<Set<string>>(new Set());
+  useEffect(() => { handledPair.current = new Set(); }, [pairsKey, scanner.scan?.status === "running"]);
+  useEffect(() => {                                   // a fresh scan makes the groups again: approved pairs are joined again, one per pass
+    if (scanner.scan?.status !== "done" || mode !== "duplicates") return;
+    for (const [a, b] of pairs.ok) {
+      const k = pairKey(a, b); if (handledPair.current.has(k)) continue;
+      const has = (x: string) => groups.some((g) => g.members.some((m) => m.path === x)); if (!has(a) || !has(b)) continue;   // the groups are not loaded yet (or a file is gone): try again on the next pass
+      if (joinPair(a, b)) { handledPair.current.add(k); return; }      // only a move that happened counts as done; the groups may still be changing (a rejected group goes to No match first)
+    }
+  }, [groups, pairs, scanner.scan?.status, mode, joinPair]);
   const movePreviewTo = useCallback((target: number | "new") => { if (preview) movePathsTo(new Set([preview.path]), target); }, [preview, movePathsTo]);
   const afterUndo = useCallback(() => { pathsCache.current = null; imgs.refresh(); setTreeKey((k) => k + 1); if (scanner.scan?.sensitivity === "folders") void scanner.start(recursiveScan, "folders", apart); else scanner.reload(); }, [imgs, scanner]);   // eslint-disable-line react-hooks/exhaustive-deps
   const onLocalFolder = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -589,10 +673,10 @@ export function Workspace({ session }: { session: Session }) {
           {mode === "duplicates" && query && dupStep === "setup" ? (
             <ScanSetup folder={query.folder} recursive={recursiveScan} setRecursive={setRecursiveScan} scan={scanner.scan} groups={scanner.groups} sensitivity={sensitivity} setSensitivity={setSensitivity} apart={apart} setApart={setApart} onStart={() => startScan()} onPause={() => void scanner.pause()} onResume={() => void scanner.resume()} onStop={() => void scanner.cancel()} onShowSaved={() => setDupStep("results")} onForce={() => startScan(true)} />
           ) : (mode === "duplicates" || mode === "grouped") && query ? (
-            <DuplicateFinder grouped={mode === "grouped"} groupedCount={groupedPics} folder={query.folder} recursive={recursiveScan} setRecursive={setRecursiveScan} scan={scanner.scan} groups={visible} sortBy={sortBy} setSortBy={(v) => { if (v === "nomatch" && !groups.some((g) => g.auto)) { push("info", "There is no \"No match\" group. Every picture found a group."); return; } setSortBy(v); }} sensitivity={sensitivity} setSensitivity={setSensitivity}
+            <DuplicateFinder grouped={mode === "grouped"} groupedCount={groupedPics} folder={query.folder} recursive={recursiveScan} setRecursive={setRecursiveScan} scan={scanner.scan} groups={visible} catFilter={catFilter} setCatFilter={setCatFilter} catCounts={catCounts} sortBy={sortBy} setSortBy={(v) => { if (v === "nomatch" && !groups.some((g) => g.auto)) { push("info", "There is no \"No match\" group. Every picture found a group."); return; } setSortBy(v); }} sensitivity={sensitivity} setSensitivity={setSensitivity}
               apart={apart} setApart={setApart} onStart={() => startScan()} onPause={() => void scanner.pause()} onResume={() => void scanner.resume()} onStop={() => void scanner.cancel()}
               onAction={(kind, paths) => setFileAct({ kind, paths })} onExport={() => setFileAct({ kind: "export", paths: [] })} keeps={keeps} setKeep={(gid, p) => setKeeps((k) => ({ ...k, [gid]: p }))} selected={selected} setSelected={(f) => setSelected(f)} activeId={reviewId} onMoveTo={moveToGroup} thumbPx={thumbPx} setThumbPx={setThumbPx} onMoveInto={moveIntoGroup} onUndoMove={custom.undo} canUndoMove={custom.canUndo} previewed={preview && !selected.size ? 1 : 0} onMoveToFolder={(dest, nf) => { const ps = [...picked()]; if (ps.length) setFileAct({ kind: "move", paths: ps, presetDest: dest, presetNew: nf }); }}
-              listSlot={<GroupList onCompare={(g) => openCompare(g)} canDeleteCopies={scanner.scan?.sensitivity !== "label" && scanner.scan?.sensitivity !== "folders"} onDeleteExtras={(paths) => deleteCurrent(paths)} done={custom.done} onToggleDone={toggleDoneGroup} onMerge={mergeGroups} onMovePaths={movePathsTo} onNoMatch={markNoMatch} onDownloadList={downloadList} classes={classes} classCounts={classCounts} onPickClass={(c) => putInClass(c)} onClassifyGroup={(id, c) => putInClass(c, id)} onPutClass={(name, paths, gid) => putInClass(name, gid, paths)} onCopyPaths={(ps) => { const out = ps.map((x) => pathToCopy(x, canAdd !== false, netMaps)); void copyText(out.map((o) => o.text).join("\n")).then((ok) => push(ok ? "ok" : "error", ok ? `Copied ${ps.length === 1 ? "1 path" : `${ps.length.toLocaleString()} paths`}.${out[0]?.note ? " " + out[0].note : ""}` : "Could not copy. Select the pictures and use Download list instead.")); }} suggestions={suggestions} onEditClasses={() => setDialog("settings")} mergeTargets={groups} onContext={openGroupMenu} thumbPx={thumbPx} setThumbPx={setThumbPx} onPutBack={(ps) => { custom.putBack(ps); setSelected((s) => { const n = new Set(s); ps.forEach((x) => n.delete(x)); return n; }); }} onDelete={custom.remove} onRename={custom.rename} groups={visible} activeId={reviewId} setActiveId={setReviewId} selected={selected} setSelected={(f) => setSelected(f)} preview={preview} setPreview={setPreview} keeps={keeps} status={scanner.scan?.status === "running" ? "running" : scanner.scan?.status === "done" ? "done" : "idle"} />} />
+              listSlot={<GroupList sortBy={sortBy} onFindSimilar={() => setSimilarOpen(true)} isUncertain={(g) => !["label", "folders", "vehicle"].includes(scanner.scan?.sensitivity ?? "") && category(g, approved) === "unsure"} onApprove={approveGroup} onReject={(g) => { rejectGroup(g); markNoMatch(new Set(g.members.map((m) => m.path))); }} onCompare={(g) => openCompare(g)} canDeleteCopies={scanner.scan?.sensitivity !== "label" && scanner.scan?.sensitivity !== "folders" && scanner.scan?.sensitivity !== "vehicle"} onDeleteExtras={(paths) => deleteCurrent(paths)} done={custom.done} onToggleDone={toggleDoneGroup} onMerge={mergeGroups} onMovePaths={movePathsTo} onNoMatch={markNoMatch} onDownloadList={downloadList} classes={classes} classCounts={classCounts} onPickClass={(c) => putInClass(c)} onClassifyGroup={(id, c) => putInClass(c, id)} onPutClass={(name, paths, gid) => putInClass(name, gid, paths)} onCopyPaths={(ps) => { const out = ps.map((x) => pathToCopy(x, canAdd !== false, netMaps)); void copyText(out.map((o) => o.text).join("\n")).then((ok) => push(ok ? "ok" : "error", ok ? `Copied ${ps.length === 1 ? "1 path" : `${ps.length.toLocaleString()} paths`}.${out[0]?.note ? " " + out[0].note : ""}` : "Could not copy. Select the pictures and use Download list instead.")); }} suggestions={suggestions} onEditClasses={() => setDialog("settings")} mergeTargets={groups} onContext={openGroupMenu} thumbPx={thumbPx} setThumbPx={setThumbPx} onPutBack={(ps) => { custom.putBack(ps); setSelected((s) => { const n = new Set(s); ps.forEach((x) => n.delete(x)); return n; }); }} onDelete={custom.remove} onRename={custom.rename} groups={visible} activeId={reviewId} setActiveId={setReviewId} selected={selected} setSelected={(f) => setSelected(f)} preview={preview} setPreview={setPreview} keeps={keeps} status={scanner.scan?.status === "running" ? "running" : scanner.scan?.status === "done" ? "done" : "idle"} />} />
           ) : (
           <Gallery section={section} search={homeSearch} onRemoveRoot={removeRoot} onRemoveCopy={(p) => void removeUpload(p)} canAdd={canAdd} onContext={(it, idx, e) => openMenu(e, it.path, idx)} onBlankContext={(e) => openMenu(e)} onDragStart={startDrag} total={imgs.total} getItem={imgs.getItem} ensure={imgs.ensure} view={view} cardMin={cardMin} fit={fit} selected={selected} focusIdx={focusIdx} scrollTick={scrollTick}
             onClickItem={clickItem} onToggle={toggle} onOpen={setLightbox} onOpenFolder={() => void openPicker()} roots={roots} recent={recent} onPickFolder={(p) => void openOnRecent(p)} sort={query?.sort ?? "name"} order={query?.order ?? "asc"} onSort={onSort}
@@ -604,6 +688,7 @@ export function Workspace({ session }: { session: Session }) {
         </div>
       </div>
       <StatusBar scan={scanner.scan} folder={query?.folder ?? null} total={unfilteredTotal} filteredTotal={imgs.total} filtered={filtered} selected={selected.size} loading={imgs.loading} />
+      {similarOpen && <SimilarDialog groups={groups} approved={okPairs} rejected={noPairs} onApprove={approvePair} onApproveMany={approveMany} onAttach={attachMany} onReject={rejectPair} onClose={() => setSimilarOpen(false)} />}
       {ask && <NameDialog title={ask.title} label={ask.label} action={ask.action} onOk={ask.onOk} onClose={() => setAsk(null)} />}
       {fileAct?.kind === "move" && <MoveDialog presetDest={fileAct.presetDest} presetNew={fileAct.presetNew} paths={fileAct.paths} folders={[...new Set([...roots.map((r) => r.path), ...recent])]} start={query?.folder ?? null} onClose={() => setFileAct(null)} authorise={authorise} onChanged={afterChange} onUndone={afterUndo} />}
       {fileAct?.kind === "export" && <ExportDialog groups={groups.filter((g) => g.name && !g.auto).map((g) => ({ id: g.id, name: g.name!, paths: g.members.map((m) => m.path) }))} unsorted={groups.reduce((n, g) => n + (!g.name && !g.auto ? g.members.length : 0), 0)} isHost={canAdd !== false} selected={selected} folders={[...new Set([...roots.map((r) => r.path), ...recent])]} start={query?.folder ?? null} authorise={authorise} onClose={() => setFileAct(null)} onChanged={afterChange} onUndone={afterUndo} />}
@@ -618,7 +703,8 @@ export function Workspace({ session }: { session: Session }) {
           groupIndex={visible.findIndex((g) => g.id === compareGroup.id)} groupCount={visible.length}
           onClose={() => setCompare(null)} onOther={(path) => setCompare({ gid: compareGroup.id, other: path })} onGroup={stepCompareGroup}
           onKeep={(path) => { setKeeps((k) => ({ ...k, [compareGroup.id]: path })); const o = compareGroup.members.find((m) => m.path !== path)?.path; if (o) setCompare({ gid: compareGroup.id, other: o }); }}
-          onToggleMark={(path) => setSelected((s) => { const n = new Set(s); if (n.has(path)) n.delete(path); else n.add(path); return n; })} />)}
+          onToggleMark={(path) => setSelected((s) => { const n = new Set(s); if (n.has(path)) n.delete(path); else n.add(path); return n; })}
+          onNotSame={(path) => { const rest = compareGroup.members.filter((m) => m.path !== path); markNoMatch(new Set([path])); const keepP = keeps[compareGroup.id] ?? compareGroup.keep; const nxt = rest.find((m) => m.path !== keepP); if (rest.length >= 2 && nxt) setCompare({ gid: compareGroup.id, other: nxt.path }); else setCompare(null); }} />)}
       {lightbox !== null && lbItem && <Lightbox item={lbItem} index={lightbox} total={imgs.total} onClose={closeLightbox} onStep={step} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {help && <ShortcutsDialog onClose={() => setHelp(false)} />}

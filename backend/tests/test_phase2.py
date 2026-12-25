@@ -129,13 +129,13 @@ def test_chain_finds_shifted_copy_and_respects_setting(env):
     assert all(g["stage"] in ("exact", "hash") for g in quick)                                                  # quick mode never goes past the hash check
 
 
-def test_leftover_joins_group_through_a_non_centre_member():
-    """d only resembles b, and b belongs to a's group: d must join that group, not stay alone."""
+def test_no_chaining_and_weak_lookalikes_need_detail():
+    """No chaining: d only resembles b, so it never joins a's group. b is only a weak look-alike of a and (no picture to check details) stays out too."""
     from app.services.duplicates import find_groups
     mk = lambda p, v: {"path": p, "sha256": p, "phash": f"{v:016x}", "dhash": f"{v:016x}", "ahash": f"{v:016x}", "size": 1, "mtime_ns": 1}
     recs = [mk("/a", 0), mk("/c", 1), mk("/b", (1 << 8) - 1), mk("/d", (1 << 16) - 1), mk("/z", (1 << 40) - 1 << 20)]
     gs = find_groups(recs, 8, thorough=False, deep=False)
-    assert len(gs) == 1 and [f["path"] for f in gs[0]["files"]] == ["/a", "/b", "/c", "/d"]
+    assert [[f["path"] for f in g["files"]] for g in gs] == [["/a", "/c"]]
 
 
 def test_keep_folders_apart():

@@ -37,12 +37,12 @@ function useDiff(a: string, b: string, on: boolean) {
   return { res, failed };
 }
 
-function Pane({ m, role, shown, diff, diffBusy }: { m: DupMember; role: "keep" | "other"; shown: boolean; diff: string | null; diffBusy: boolean }) {
+function Pane({ m, role, shown, diff, diffBusy, actual }: { m: DupMember; role: "keep" | "other"; shown: boolean; diff: string | null; diffBusy: boolean; actual: boolean }) {
   return (
     <section aria-label={role === "keep" ? "Picture you keep" : "Picture to compare"} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="relative min-h-0 flex-1 bg-mat">
-        {shown && diff ? <img src={diff} alt="Pixels that differ between the two pictures" className="absolute inset-0 h-full w-full object-contain p-3 [image-rendering:auto]" />
-          : <img src={api.imageUrl(m.path)} alt={m.name} draggable={false} className="absolute inset-0 h-full w-full object-contain p-3" />}
+      <div className={`relative min-h-0 flex-1 bg-mat ${actual ? "overflow-auto" : ""}`}>
+        {shown && diff ? <img src={diff} alt="Pixels that differ between the two pictures" className={actual ? "max-w-none p-3" : "absolute inset-0 h-full w-full object-contain p-3 [image-rendering:auto]"} />
+          : <img src={api.imageUrl(m.path)} alt={m.name} draggable={false} className={actual ? "max-w-none p-3" : "absolute inset-0 h-full w-full object-contain p-3"} />}
         {shown && diffBusy && <span role="status" className="absolute inset-x-0 top-3 mx-auto w-fit rounded-xs bg-canvas/90 px-2 py-1 text-[13px] text-ink-dim">Comparing pixels…</span>}
         <span className={`absolute top-3 left-3 inline-flex items-center gap-1 rounded-xs px-1.5 text-[12px] leading-5 font-medium ${role === "keep" ? "bg-ink text-canvas" : "bg-card text-ink-dim ring-1 ring-line"}`}>
           {role === "keep" ? <><Star size={10} aria-hidden="true" />Keeping</> : "Compared"}
@@ -64,7 +64,7 @@ function Pane({ m, role, shown, diff, diffBusy }: { m: DupMember; role: "keep" |
 /** Keeper and one other picture side by side. ← → change the other picture, Page Up / Page Down change the group. */
 export function CompareDialog(p: {
   group: DupGroup; keepPath: string; otherPath: string; marked: boolean; groupIndex: number; groupCount: number;
-  onClose: () => void; onOther: (path: string) => void; onGroup: (delta: number) => void; onKeep: (path: string) => void; onToggleMark: (path: string) => void;
+  onClose: () => void; onOther: (path: string) => void; onGroup: (delta: number) => void; onKeep: (path: string) => void; onToggleMark: (path: string) => void; onNotSame: (path: string) => void;
 }) {
   const { group: g } = p;
   const keep = g.members.find((m) => m.path === p.keepPath) ?? g.members[0];
@@ -72,6 +72,7 @@ export function CompareDialog(p: {
   const other = others.find((m) => m.path === p.otherPath) ?? others[0];
   const oi = Math.max(0, others.findIndex((m) => m.path === other?.path));
   const [diffOn, setDiffOn] = useState(false);
+  const [actual, setActual] = useState(false);   // false = fit to the window, true = real pixels (scroll to look around)
   const { res, failed } = useDiff(api.imageUrl(keep.path), other ? api.imageUrl(other.path) : "", diffOn && !!other);
   const step = (d: number) => { if (others.length) p.onOther(others[(oi + d + others.length) % others.length].path); };
   useEffect(() => {
@@ -82,6 +83,8 @@ export function CompareDialog(p: {
       else if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1);
       else if (e.key === "PageDown") p.onGroup(1); else if (e.key === "PageUp") p.onGroup(-1);
       else if (k === "d") setDiffOn((v) => !v);
+      else if (k === "z") setActual((v) => !v);
+      else if (k === "n" && other) p.onNotSame(other.path);
       else if (k === "k" && other) p.onKeep(other.path);
       else if (k === "x" && other) p.onToggleMark(other.path);
       else return;
@@ -105,14 +108,15 @@ export function CompareDialog(p: {
         <IconBtn label="Previous group" kbd="PgUp" disabled={p.groupIndex <= 0} onClick={() => p.onGroup(-1)}><ChevronsLeft size={16} /></IconBtn>
         <IconBtn label="Next group" kbd="PgDn" disabled={p.groupIndex >= p.groupCount - 1} onClick={() => p.onGroup(1)}><ChevronsRight size={16} /></IconBtn>
         <span className="ml-auto flex items-center gap-2">
+          <Btn size="sm" variant={actual ? "primary" : "secondary"} aria-pressed={actual} title="Switch between fit to window and real pixels (Z)" onClick={() => setActual((v) => !v)}>{actual ? "Fit to window" : "Real size"}</Btn>
           <Btn size="sm" variant={diffOn ? "primary" : "secondary"} aria-pressed={diffOn} title="Show which pixels differ (D)" onClick={() => setDiffOn((v) => !v)}>Show differences</Btn>
           <IconBtn label="Close" kbd="Esc" onClick={p.onClose}><X size={17} /></IconBtn>
         </span>
       </header>
       <div className="flex min-h-0 flex-1">
-        <Pane m={keep} role="keep" shown={false} diff={null} diffBusy={false} />
+        <Pane m={keep} role="keep" shown={false} diff={null} diffBusy={false} actual={actual} />
         <div aria-hidden="true" className="w-px shrink-0 bg-line" />
-        <Pane m={other} role="other" shown={diffOn} diff={res?.url ?? null} diffBusy={diffOn && !res && !failed} />
+        <Pane m={other} role="other" shown={diffOn} diff={res?.url ?? null} diffBusy={diffOn && !res && !failed} actual={actual} />
       </div>
       <footer className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-line bg-side px-4 py-2">
         <IconBtn label="Previous picture" kbd="←" onClick={() => step(-1)} disabled={others.length < 2}><ChevronLeft size={16} /></IconBtn>
@@ -123,6 +127,7 @@ export function CompareDialog(p: {
           {diffOn && res && <span className="ml-3 text-accent-ink">{res.pct < 0.05 ? "No visible pixel differences" : `${res.pct.toFixed(res.pct < 10 ? 1 : 0)}% of pixels differ after resizing`}</span>}
           {diffOn && failed && <span className="ml-3 text-warn">The browser could not read one of the pictures.</span>}
         </span>
+        <Btn size="sm" variant="secondary" onClick={() => p.onNotSame(other.path)} title="This picture is not the same: take it out of the group, into No match (N)">Not the same</Btn>
         <Btn size="sm" variant="secondary" onClick={() => p.onKeep(other.path)} title="Make this the picture you keep (K)">Keep this one instead</Btn>
         <Btn size="sm" variant={p.marked ? "primary" : "secondary"} aria-pressed={p.marked} onClick={() => p.onToggleMark(other.path)} title="Select it for removal, then delete from the group list (X)">{p.marked ? "Selected for removal" : "Select for removal"}</Btn>
       </footer>

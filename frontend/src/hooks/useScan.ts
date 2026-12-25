@@ -63,7 +63,7 @@ export function useScan(folder: string | null, onError: (m: string) => void) {
     try { setGroups([]); const sc = await api.startScan(folder, recursive, sensitivity, apart, force); setScan(sc); return sc; }
     catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      onError(/already running/i.test(m) ? "Another scan is still running. Wait for it to finish, or press Stop on it. Only one scan can run at a time." : m);
+      onError(m);
       return null;
     }
   }, [folder, onError]);

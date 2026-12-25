@@ -100,7 +100,7 @@ export function HomePage({ section, search, onOpen, roots, recent, onPick, canAd
               </div>
             </div>
             <div aria-hidden="true" className="pointer-events-none hidden shrink-0 grid-cols-3 gap-3.5 rounded-xl border border-line bg-canvas/60 p-3.5 xl:grid">
-              {[{ img: hero1, name: "labelling_testing" }, { img: hero2, name: "tracktor_labelled" }, { img: hero3, name: "low_conf_crops" }].map((c) => {
+              {[{ img: hero1, name: "Truck_2Axle" }, { img: hero2, name: "bus" }, { img: hero3, name: "xff" }].map((c) => {
                 const mine = all.find((f) => baseName(f) === c.name);
                 const total = mine ? info[mine]?.total : null;
                 return (

@@ -16,9 +16,12 @@ CREATE TABLE IF NOT EXISTS image_hashes (          -- filled by the duplicate en
   path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
   sha256 TEXT, phash TEXT, dhash TEXT, ahash TEXT, sig BLOB, hist BLOB, emb BLOB);
 CREATE INDEX IF NOT EXISTS idx_hash_sha ON image_hashes(sha256);
+CREATE TABLE IF NOT EXISTS image_class (        -- the vehicle type the reference check gave a picture; reused so a second scan is quick
+  path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ver TEXT, cls TEXT, conf REAL, second TEXT, second_conf REAL);
 CREATE TABLE IF NOT EXISTS scans (id INTEGER PRIMARY KEY, root TEXT, started_at REAL, finished_at REAL, status TEXT, params TEXT, stats TEXT);
 CREATE TABLE IF NOT EXISTS saved (                 -- a finished scan and the person's labelling work, so they survive a restart
   key TEXT PRIMARY KEY, data TEXT NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS never_group (path TEXT PRIMARY KEY);   -- pictures the person said must never be put in a duplicate group
 CREATE TABLE IF NOT EXISTS operations (            -- transaction-like operation log with undo data (phase 3)
   id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, detail TEXT, undone INTEGER DEFAULT 0);
 """
@@ -31,7 +34,7 @@ class Database:
         with self.connect() as c:
             c.executescript(SCHEMA)
             cols = {r["name"] for r in c.execute("PRAGMA table_info(image_hashes)")}
-            for col in ("sig", "hist", "emb", "embv"):          # databases created by an earlier version
+            for col in ("sig", "hist", "emb", "embv", "reid"):  # databases created by an earlier version (reid: vehicle Re-ID vector)
                 if col not in cols:
                     c.execute(f"ALTER TABLE image_hashes ADD COLUMN {col} BLOB")
 
@@ -107,7 +110,7 @@ class Database:
                 for r in c.execute(f"SELECT * FROM image_hashes WHERE path IN ({q})", [x[0] for x in chunk]):
                     out[r["path"]] = dict(r)
         want = {p: (s, m) for p, s, m in rows}
-        keep = ("sha256", "phash", "dhash", "ahash", "sig", "hist", "emb", "embv")
+        keep = ("sha256", "phash", "dhash", "ahash", "sig", "hist", "emb", "embv", "reid")
         return {p: {k: h[k] for k in keep} for p, h in out.items() if want.get(p) == (h["size"], h["mtime_ns"]) and h["sig"] is not None and h["phash"] is not None}      # entries without picture data (a failed read, e.g. from an older broken version) are tried again
 
     def put_hashes(self, recs: list[dict]) -> None:
@@ -115,8 +118,23 @@ class Database:
             c.executemany("INSERT OR REPLACE INTO image_hashes(path,size,mtime_ns,sha256,phash,dhash,ahash,sig,hist,emb) VALUES (?,?,?,?,?,?,?,?,?,?)",
                           [(r["path"], r["size"], r["mtime_ns"], r.get("sha256"), r.get("phash"), r.get("dhash"), r.get("ahash"), r.get("sig"), r.get("hist"), r.get("emb")) for r in recs])
 
+    def get_classes(self, rows: list[tuple[str, int, int]], ver: str) -> dict[str, dict]:
+        want = {p: (s, m) for p, s, m in rows}; out: dict[str, dict] = {}
+        with self.connect() as c:
+            for i in range(0, len(rows), 500):
+                chunk = rows[i:i + 500]; q = ",".join("?" * len(chunk))
+                for r in c.execute(f"SELECT * FROM image_class WHERE path IN ({q})", [x[0] for x in chunk]):
+                    if r["ver"] == ver and want.get(r["path"]) == (r["size"], r["mtime_ns"]):
+                        out[r["path"]] = {"class": r["cls"], "conf": r["conf"], "second": r["second"], "second_conf": r["second_conf"]}
+        return out
+
+    def put_classes(self, recs: list[tuple]) -> None:
+        if not recs: return
+        with self.connect() as c:
+            c.executemany("INSERT OR REPLACE INTO image_class(path,size,mtime_ns,ver,cls,conf,second,second_conf) VALUES (?,?,?,?,?,?,?,?)", recs)
+
     def put_embeddings(self, rows: list[tuple[str, bytes]], col: str = "emb") -> None:
-        if col not in ("emb", "embv"): raise ValueError("unknown column")
+        if col not in ("emb", "embv", "reid"): raise ValueError("unknown column")
         with self.connect() as c:
             c.executemany(f"UPDATE image_hashes SET {col}=? WHERE path=?", [(e, p) for p, e in rows])
 
@@ -126,6 +144,14 @@ class Database:
             c.execute("INSERT INTO scans(root, started_at, finished_at, status, params, stats) VALUES (?,?,?,?,?,?)", (root, started, finished, status, json.dumps(params), json.dumps(stats)))
 
     # ---- saved work (scan results, labelling state) -----------------------------
+    def never_list(self) -> list[str]:
+        with self.connect() as c: return [r[0] for r in c.execute("SELECT path FROM never_group ORDER BY path")]
+
+    def never_set(self, paths: list[str], on: bool) -> None:
+        with self.connect() as c:
+            if on: c.executemany("INSERT OR IGNORE INTO never_group(path) VALUES (?)", [(p,) for p in paths])
+            else: c.executemany("DELETE FROM never_group WHERE path=?", [(p,) for p in paths])
+
     def save_blob(self, key: str, obj) -> None:
         import json
         with self.connect() as c:

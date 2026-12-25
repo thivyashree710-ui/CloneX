@@ -1,9 +1,13 @@
 import type { DupGroup, DupMember, ImageInfo, ImagePage, PickerListing, Query, Root, ScanStatus, Session, TreeChild } from "../types";
+import { getScanOpts } from "./scanOpts";
 
 export interface Place { name: string; path: string }
 export interface Places { can_add: boolean; native: boolean; home: string | null; library: string[]; places: Place[]; drives: Place[]; network: Place[] }
 export interface FileResult { id: number | null; kind: "move" | "copy" | "delete" | "rename"; dest: string | null; moved: { from: string; to: string; renamed?: boolean }[]; labels: number; skipped: { path: string; reason: string }[] }
 
+
+export interface SimilarPair { a: string; b: string; reid: number; colour: number; inliers: number; lineup: number; category: "exact" | "same" | "uncertain"; kind?: "two-wheeler" | "large" }
+export interface SimilarJob { status: "running" | "done" | "error"; done: number; total: number; pairs: SimilarPair[]; error: string | null }
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -51,6 +55,8 @@ export const api = {
   deleteFiles: (paths: string[], withLabels: boolean) => req<FileResult>("/api/files/delete", { method: "POST", body: JSON.stringify({ paths, with_labels: withLabels }) }),
   renameFile: (path: string, newName: string, withLabels: boolean) => req<FileResult>("/api/files/rename", { method: "POST", body: JSON.stringify({ path, new_name: newName, with_labels: withLabels }) }),
   places: () => req<Places>("/api/fs/places"),
+  similarStart: (queries: string[], pool: string[]) => req<{ id: string }>("/api/similar", { method: "POST", body: JSON.stringify({ queries, pool }) }),
+  similarGet: (id: string) => req<SimilarJob>(`/api/similar/${id}`),
   getWork: (path: string) => req<{ data: unknown; saved: number | null }>(`/api/work?${qs({ path })}`),
   putWork: (path: string, data: unknown, keepalive = false) => req<{ ok: boolean }>("/api/work", { method: "PUT", body: JSON.stringify({ path, data }), keepalive }),
   makeFolder: (parent: string, name: string) => req<{ path: string }>("/api/files/mkdir", { method: "POST", body: JSON.stringify({ parent, name }) }),
@@ -64,7 +70,8 @@ export const api = {
   folder: (path: string, recursive: boolean) => req<{ path: string; total: number; bytes: number }>(`/api/folder?${qs({ path, recursive })}`),
   imagePaths: (q: Query) => req<{ total: number; paths: string[] }>(`/api/image-paths?${qs(filterParams(q))}`),
   info: (path: string) => req<ImageInfo>(`/api/image/info?${qs({ path })}`),
-  startScan: (path: string, recursive: boolean, sensitivity: string, apart = false, force = false) => req<ScanStatus>("/api/scan", { method: "POST", body: JSON.stringify({ path, recursive, sensitivity, apart, force }) }),
+  startScan: (path: string, recursive: boolean, sensitivity: string, apart = false, force = false) => req<ScanStatus>("/api/scan", { method: "POST", body: JSON.stringify({ path, recursive, sensitivity, apart, force, ...getScanOpts() }) }),
+  neverGroup: (paths: string[], on = true) => req<{ ok: boolean }>("/api/never-group", { method: "POST", body: JSON.stringify({ paths, on }) }),
   latestScan: (path: string) => req<ScanStatus | null>(`/api/scan/latest?${qs({ path })}`),
   scanStatus: (id: number) => req<ScanStatus>(`/api/scan/${id}`),
   cancelScan: (id: number) => req<ScanStatus>(`/api/scan/${id}/cancel`, { method: "POST" }),

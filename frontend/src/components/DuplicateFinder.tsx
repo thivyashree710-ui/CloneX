@@ -2,23 +2,47 @@ import { ChevronLeft, FolderInput, FolderTree, Pause, Play, Square, Trash2, Zoom
 import { clampThumb, THUMB_BASE, THUMB_MAX, THUMB_MIN } from "./GroupList";
 import type { DupGroup, DupMember, DupStage, ImageItem, ScanStatus, Sensitivity } from "../types";
 import { Btn, IconBtn } from "./ui";
+import { useState } from "react";
+import { getScanOpts, setScanOpts } from "../services/scanOpts";
+
+function ExtraOptions({ disabled }: { disabled: boolean }) {
+  const [o, setO] = useState(getScanOpts); const set = (n: Partial<typeof o>) => { const v = { ...o, ...n }; setO(v); setScanOpts(v); };
+  const num = "w-20 rounded-sm border border-line bg-card px-2 py-1 text-[13px]";
+  return (<>
+    <label className="flex items-start gap-3"><input type="checkbox" name="scan-rotations" disabled={disabled} checked={o.rotations} onChange={(e) => set({ rotations: e.target.checked })} className="mt-0.5 h-4 w-4 accent-[var(--color-ink)]" />
+      <span><span className="block font-medium">Scan for 90° rotations</span><span className="block text-[13px] text-ink-dim">Also match pictures that are turned sideways. Slower, and it can add wrong matches.</span></span></label>
+    <div className="flex flex-wrap items-center gap-2 text-[13px]"><span className="font-medium text-[14px]">Only load files</span>
+      <label>bigger than <input type="number" min={0} name="scan-min-kb" disabled={disabled} value={o.min_kb} onChange={(e) => set({ min_kb: Math.max(0, +e.target.value || 0) })} className={num} /> KB</label>
+      <label>and smaller than <input type="number" min={0} name="scan-max-kb" disabled={disabled} value={o.max_kb} onChange={(e) => set({ max_kb: Math.max(0, +e.target.value || 0) })} className={num} /> KB</label><span className="text-ink-dim">(0 = no limit)</span></div>
+  </>);
+}
 
 export const asItem = (m: DupMember): ImageItem => ({ path: m.path, name: m.name, dir: m.dir, rel: "", ext: m.ext, size: m.size, mtime_ns: m.mtime_ns, width: m.width, height: m.height, format: null, error: null });
 const STAGE_NAME: Record<DupStage, string> = { exact: "Exact copies", hash: "Same picture", pixel: "Shifted or edited", feature: "Same object", deep: "Looks alike", closest: "Closest match" };
 export const STAGE_HELP: Record<DupStage, string> = { exact: "Identical file contents (SHA-256)", hash: "Same picture, resized or saved again (hash check)", pixel: "Same picture, shifted or colour-edited (pixel and colour check)",
   feature: "Same object from another crop or zoom (keypoint matching)", deep: "Looks alike (AI check)", closest: "Best guess: the most similar picture left, even though the match is weak" };
-export const label = (g: DupGroup) => (g.stage === "exact" ? STAGE_NAME.exact : g.stage === "closest" && g.similarity === 0 ? "Not sure · check one by one" : `${STAGE_NAME[g.stage]} · ${Math.round(g.similarity)}%`);
-const PHASE: Record<string, string> = { hashing: "Reading pictures", exact: "Checking exact copies", hash: "Comparing look-alikes", pixel: "Checking pixels and colours", feature: "Matching keypoints", deep: "Running the AI check", closest: "Pairing the last pictures" };
+export const label = (g: DupGroup) => (g.title ? `${g.title} · ${Math.round(g.similarity)}%` : g.stage === "exact" ? STAGE_NAME.exact : g.stage === "closest" && g.similarity === 0 ? "Not sure · check one by one" : `${STAGE_NAME[g.stage]} · ${Math.round(g.similarity)}%${g.similarity < 85 ? " · review" : ""}`);
+const PHASE: Record<string, string> = { hashing: "Reading pictures", exact: "Checking exact copies", hash: "Comparing look-alikes", pixel: "Checking pixels and colours", feature: "Matching keypoints", deep: "Running the AI check", vehicle: "Checking vehicle types", closest: "Pairing the last pictures" };
 const FILTERS: { v: Sensitivity; name: string; text: string }[] = [
   { v: "strict", name: "Strict", text: "Exact copies, resized copies and very close frames." },
-  { v: "balanced", name: "Basic", text: "Also the same object from another crop or zoom (keypoint matching)." },
-  { v: "loose", name: "Loose", text: "Every method, including an AI check for pictures that only look alike. A few wrong matches are possible." },
+  { v: "balanced", name: "Normal", text: "Also the same object from another crop or zoom (keypoint matching)." },
+  { v: "loose", name: "Loose", text: "Every method, including an AI check, to find edited copies (brighter, darker, blurred, grey, resized, cropped, flipped) of the same picture. Different pictures are kept apart." },
+  { v: "samevehicle", name: "Same vehicle", text: "Loose, plus vehicles that only look like the same one: front, rear or side photos with matching colour and identity score. Sure matches are grouped normally. Doubtful ones are grouped too, marked review, so you can check each group." },
   { v: "label", name: "For labelling", text: "Puts pictures of the same kind of vehicle together so you can label a whole group at once. Strong matches first. Pictures that match nothing well go into one \"Not sure\" group at the end." },
   { v: "everything", name: "Everything", text: "Puts every picture with its closest match, even a weak one. Groups named Closest match are best guesses." },
-  { v: "folders", name: "By folder", text: "Puts the pictures of each folder together so you can check one folder at a time. Nothing is compared and nothing is changed." },
 ];
 const clock = (s: number) => { const t = Math.floor(s); return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map((n) => String(n).padStart(2, "0")).join(":"); };
 
+/** Which section a group belongs to, from the matching stage the scan already recorded. "Uncertain" = the groups that say "review" (under 85%), unless the person approved them. */
+export type Cat = "dups" | "same" | "unsure" | "other";
+export type CatFilter = "all" | "dups" | "same" | "unsure";
+export const groupKey = (g: DupGroup) => { const s = g.members.map((m) => m.path).sort().join("|"); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33) ^ s.charCodeAt(i); return `${g.members.length}:${(h >>> 0).toString(36)}`; };
+export const category = (g: DupGroup, approved: Set<string>): Cat => {
+  if (g.auto || g.name || g.folder || g.title) return "other";
+  if (g.stage === "exact") return "dups";
+  if (g.similarity < 85 && !approved.has(groupKey(g))) return "unsure";
+  return g.stage === "hash" || g.stage === "pixel" ? "dups" : "same";
+};
 export type GroupSort = "scan" | "most" | "fewest" | "nomatch";
 type ScanProps = { recursive: boolean; setRecursive: (b: boolean) => void; scan: ScanStatus | null; groups: DupGroup[]; sensitivity: Sensitivity; setSensitivity: (s: Sensitivity) => void; apart: boolean; setApart: (b: boolean) => void;
   onStart: () => void; onPause: () => void; onResume: () => void; onStop: () => void };
@@ -41,7 +65,7 @@ function scanView(p: ScanProps) {
 function MatchSlider(p: { sensitivity: Sensitivity; setSensitivity: (s: Sensitivity) => void; disabled?: boolean }) {
   const selectedF = FILTERS.find((f) => f.v === p.sensitivity)!;
   return (
-    <div className="w-full max-w-[520px]">
+    <div className="w-full max-w-[820px]">
       <input type="range" name="scan-match" min={0} max={FILTERS.length - 1} step={1} value={FILTERS.findIndex((f) => f.v === p.sensitivity)} disabled={p.disabled}
         aria-label="How similar counts as a duplicate" aria-valuetext={selectedF.name} title={selectedF.text}
         onChange={(e) => p.setSensitivity(FILTERS[Number(e.target.value)].v)}
@@ -64,7 +88,7 @@ export function ScanSetup(p: ScanProps & { folder: string; onShowSaved: () => vo
   const row = "flex items-start gap-2.5 text-[14px] select-none";
   return (
     <div className="flex min-h-0 flex-1 items-start justify-center overflow-auto p-8">
-      <section aria-label="Scan settings" className="w-full max-w-[640px] space-y-6 rounded-md border border-line bg-panel p-6">
+      <section aria-label="Scan settings" className="w-full max-w-[920px] space-y-6 rounded-md border border-line bg-panel p-6">
         <div>
           <h2 className="text-[18px] font-semibold">Scan settings</h2>
           <p className="mt-1 break-all text-[14px] text-ink-dim" title={p.folder}>{p.folder}</p>
@@ -72,23 +96,23 @@ export function ScanSetup(p: ScanProps & { folder: string; onShowSaved: () => vo
         <div className="space-y-2">
           <span className="text-[14px] font-medium">How similar counts as a duplicate</span>
           <MatchSlider sensitivity={p.sensitivity} setSensitivity={p.setSensitivity} disabled={running} />
-          <p className="max-w-[60ch] text-[14px] text-ink-dim text-pretty" aria-live="polite"><b className="font-semibold text-ink">{selectedF.name}:</b> {selectedF.text}</p>
+          <p className="max-w-[90ch] text-[14px] text-ink-dim text-pretty" aria-live="polite"><b className="font-semibold text-ink">{selectedF.name}:</b> {selectedF.text}</p>
         </div>
         <div className="space-y-3">
           <label className={row}><input type="checkbox" name="scan-subfolders" checked={p.recursive} onChange={(e) => p.setRecursive(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--color-ink)]" />
             <span><span className="block font-medium">Look in subfolders</span><span className="block text-[13px] text-ink-dim">Also scan the folders inside this one.</span></span></label>
           <label className={row}><input type="checkbox" name="scan-apart" checked={p.apart} onChange={(e) => p.setApart(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[var(--color-ink)]" />
             <span><span className="block font-medium">Keep folders apart</span><span className="block text-[13px] text-ink-dim">Never put pictures from different folders in one group. Use it when your folders are already sorted by class.</span></span></label>
+          <ExtraOptions disabled={running} />
         </div>
-        {running && scan && (
+        {running && scan && scan.folder === p.folder && (
           <p role="status" className="rounded-sm border border-line bg-card px-3 py-2 text-[14px] text-ink-dim">
-            {scan.folder === p.folder ? "A scan of this folder is running now. " : <>A scan of <b className="font-semibold text-ink" title={scan.folder}>{scan.folder.split(/[\\/]/).filter(Boolean).pop()}</b> is still running. Only one scan can run at a time. </>}
+            {"A scan of this folder is running now. "}
             {scan.phase === "hashing" ? `${scan.done.toLocaleString()} of ${scan.total.toLocaleString()} pictures read.` : PHASE[scan.phase] ?? ""}
           </p>)}
         <div className="flex flex-wrap items-center gap-3">
-          {running && scan?.folder === p.folder ? <Btn variant="primary" onClick={p.onShowSaved}>Show the running scan</Btn>
-            : running ? <><Btn variant="primary" icon={<Square size={13} />} onClick={p.onStop}>Stop that scan</Btn><Btn variant="secondary" disabled icon={<Play size={14} />} title="Wait for the other scan to finish, or stop it">Start scan</Btn></>
-            : <Btn variant="primary" icon={<Play size={14} />} onClick={p.onStart}>Start scan</Btn>}
+          {running && scan?.folder === p.folder && <Btn variant="secondary" onClick={p.onShowSaved}>Show the running scan</Btn>}
+          <Btn variant="primary" icon={<Play size={14} />} onClick={p.onStart}>Start scan</Btn>
           {saved && !running && <Btn variant="ghost" onClick={p.onForce} title="Scan every picture again, even if nothing changed">Scan again anyway</Btn>}
           {saved && !running && <Btn variant="secondary" onClick={p.onShowSaved} title="Go back to the groups from the last scan, without scanning again">Show last results{scan?.restored ? ` (${new Date(scan.restored * 1000).toLocaleDateString([], { dateStyle: "medium" })})` : ""} · {groups.length.toLocaleString()} {groups.length === 1 ? "group" : "groups"}</Btn>}
         </div>
@@ -133,7 +157,7 @@ export function DuplicateFinder(p: {
   sensitivity: Sensitivity; setSensitivity: (s: Sensitivity) => void; apart: boolean; setApart: (b: boolean) => void; onStart: () => void; onPause: () => void; onResume: () => void; onStop: () => void;
   onAction: (kind: "move" | "delete", paths: string[]) => void; keeps: Record<number, string>; setKeep: (gid: number, path: string) => void; selected: Set<string>; setSelected: (f: (s: Set<string>) => Set<string>) => void; activeId: number | null; listSlot?: React.ReactNode; onExport: () => void;
   grouped?: boolean; groupedCount?: number;   // grouped: this is the Grouped page; groupedCount: pictures already moved there
-  sortBy: GroupSort; setSortBy: (v: GroupSort) => void; onMoveTo: (name: string) => void; thumbPx: number; setThumbPx: (f: (n: number) => number) => void; onMoveToFolder: (dest: string, newFolder?: string) => void; previewed: number; onMoveInto: (id: number) => void; onUndoMove: () => void; canUndoMove: boolean;   // 1 when a picture is clicked (shown on the left) but not selected
+  sortBy: GroupSort; setSortBy: (v: GroupSort) => void; catFilter: CatFilter; setCatFilter: (v: CatFilter) => void; catCounts: Record<Cat, number>; onMoveTo: (name: string) => void; thumbPx: number; setThumbPx: (f: (n: number) => number) => void; onMoveToFolder: (dest: string, newFolder?: string) => void; previewed: number; onMoveInto: (id: number) => void; onUndoMove: () => void; canUndoMove: boolean;   // 1 when a picture is clicked (shown on the left) but not selected
 }) {
   const { scan, groups, selected } = p;
   const folderMode = groups.some((g) => g.folder);
@@ -158,6 +182,15 @@ export function DuplicateFinder(p: {
               <span className="tabular mr-1 shrink-0"><b className="font-semibold">{(totalMarked || p.previewed).toLocaleString()}</b> <span className="text-ink-dim">{totalMarked ? "selected" : p.previewed ? "clicked" : "selected"}</span></span>
               {!folderMode && !p.grouped && scan?.sensitivity !== "label" && <Btn size="sm" variant="ghost" className="!text-danger" disabled={allExtras().length === 0} onClick={() => p.onAction("delete", allExtras())} title="Send every extra copy in every group to the Trash, and keep one picture per group. You are asked first.">Delete all copies…</Btn>}
               <Btn size="sm" variant="ghost" disabled={totalMarked === 0} onClick={clearAll}>Clear</Btn>
+              {!p.grouped && p.sensitivity !== "label" && p.sensitivity !== "folders" && p.sensitivity !== "vehicle" && (
+                <label className="flex shrink-0 items-center gap-1.5 text-ink-dim"><span className="sr-only">Show</span>
+                  <select name="show-category" aria-label="Show these groups" value={p.catFilter} onChange={(e) => p.setCatFilter(e.target.value as CatFilter)} className="t-colors h-8 w-[190px] rounded-sm border border-line bg-canvas px-2 text-[14px] text-ink">
+                    <option value="all">All groups</option>
+                    <option value="dups">Duplicates ({p.catCounts.dups})</option>
+                    <option value="same">Same subject ({p.catCounts.same})</option>
+                    <option value="unsure">Uncertain ({p.catCounts.unsure})</option>
+                  </select>
+                </label>)}
               <label className="flex shrink-0 items-center gap-1.5 text-ink-dim"><span className="sr-only">Sort the groups</span>
                 <select name="sort-groups" aria-label="Sort the groups" value={p.sortBy} onChange={(e) => p.setSortBy(e.target.value as GroupSort)} className="t-colors h-8 w-[138px] rounded-sm border border-line bg-canvas px-2 text-[14px] text-ink">
                   <option value="scan">Scan order</option>

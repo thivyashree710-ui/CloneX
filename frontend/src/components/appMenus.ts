@@ -16,7 +16,7 @@ export interface MenuCtx {
   toggleRecursive: () => void; toggleApart: () => void; toggleHideDone: () => void; settings: () => void; about: () => void;
 }
 
-const LEVELS: [Sensitivity, string][] = [["strict", "Strict"], ["balanced", "Basic"], ["loose", "Loose"], ["everything", "Everything"], ["label", "Labelling"], ["folders", "By folder"]];
+const LEVELS: [Sensitivity, string][] = [["strict", "Strict"], ["balanced", "Normal"], ["loose", "Loose"], ["samevehicle", "Same vehicle"], ["everything", "Everything"], ["label", "Labelling"]];
 
 export function buildMenus(c: MenuCtx): BarMenu[] {
   const dup = c.mode === "duplicates";

@@ -24,6 +24,7 @@ Lib\site-packages
 import site
 PTH
 cp -r "$ROOT/backend/app" "$B/app_root/app"; cp "$ROOT/backend/desktop_server.py" "$B/app_root/"
+mkdir -p "$B/app_root/data/models"; if [ -f "$ROOT/data/models/osnet_ain_x1_0_vehicle_reid.onnx" ]; then cp "$ROOT/data/models/osnet_ain_x1_0_vehicle_reid.onnx" "$B/app_root/data/models/"; else echo "   NOTE: no Re-ID model in data/models, so this build has no Same-vehicle matching"; fi   # the Same-vehicle Re-ID model (reid.py looks in <app_root>/data/models)
 node -p "require('./package.json').version" > "$B/app_root/VERSION"; cp -r "$ROOT/frontend/dist" "$B/app_root/frontend_dist"
 find "$B" -name "__pycache__" -type d -prune -exec rm -rf {} +
 rm -rf "$B/app_root/app/services/suggest.py.bak" 2>/dev/null || true
