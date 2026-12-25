@@ -11,6 +11,7 @@ Every match is an edge tagged with the check that found it. Groups are "stars" (
 look-alikes do not melt into one huge group. Read-only: nothing is modified, moved or deleted.
 """
 from __future__ import annotations
+import importlib.util
 import hashlib, io, os, logging
 import heapq, math, threading, time
 from collections import defaultdict
@@ -182,6 +183,7 @@ class Embedder:
     def available(cls) -> str | None:
         """None if usable, otherwise the reason it is not."""
         if cls._failed: return cls._failed
+        if importlib.util.find_spec("torch") is None: return "PyTorch is not installed (the Windows and Linux apps do not include it)"
         if not cls.REPO.is_dir() or not cls.CKPT.is_file(): return "the DINOv2 model is not on this computer"
         return None
 
