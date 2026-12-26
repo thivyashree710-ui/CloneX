@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../services/api";
 
 /** The vehicle classes of the dataset (the folder names), plus mini_bus. The list can be changed in Settings and is saved on the server, so every computer shows the same one. */
-export const DEFAULT_CLASSES = ["auto_rickshaw", "bus", "car", "cycle", "Eicher", "lcv", "mini_bus", "multi_axle", "others_earth_mover", "person", "tracktor", "tracktor_trailer", "Truck_2Axle", "Truck_3Axle", "Truck_4Axle", "Truck_6Axle", "two_Wheeler", "van"];
+export const DEFAULT_CLASSES = ["auto_rickshaw", "bus", "car", "cycle", "Eicher", "lcv", "mini_bus", "multi_axle", "others_earth_mover", "person", "tracktor", "tracktor_trailer", "Truck", "Truck_2Axle", "Truck_3Axle", "Truck_4Axle", "Truck_6Axle", "two_Wheeler", "van"];
 
 export function useClasses() {
   const [classes, setClasses] = useState<string[]>(DEFAULT_CLASSES);

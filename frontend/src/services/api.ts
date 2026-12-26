@@ -58,6 +58,7 @@ export const api = {
   similarStart: (queries: string[], pool: string[]) => req<{ id: string }>("/api/similar", { method: "POST", body: JSON.stringify({ queries, pool }) }),
   similarGet: (id: string) => req<SimilarJob>(`/api/similar/${id}`),
   getWork: (path: string) => req<{ data: unknown; saved: number | null }>(`/api/work?${qs({ path })}`),
+  learn: (name: string, paths: string[]) => req<{ queued: number }>("/api/learn", { method: "POST", body: JSON.stringify({ class: name, paths }) }),
   putWork: (path: string, data: unknown, keepalive = false) => req<{ ok: boolean }>("/api/work", { method: "PUT", body: JSON.stringify({ path, data }), keepalive }),
   makeFolder: (parent: string, name: string) => req<{ path: string }>("/api/files/mkdir", { method: "POST", body: JSON.stringify({ parent, name }) }),
   ops: () => req<{ id: number; ts: number; kind: string; dest: string | null; count: number; undone: boolean }[]>("/api/ops"),

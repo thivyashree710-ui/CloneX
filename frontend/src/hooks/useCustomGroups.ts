@@ -40,20 +40,23 @@ export function useCustomGroups(folder: string | null, scanGroups: DupGroup[], s
 
   // 2. Once the scan is known: if it is the same scan the work was saved against, bring back the moves and "done" marks. A new scan numbers its groups again, so start clean.
   useEffect(() => {
-    if (!folder || hydrated !== folder || !scanReady) return;
+    if (!folder || hydrated !== folder || !scanReady || scanSig === null) return;
+    const key = `${folder}|${scanSig}`;
+    if (applied === key) return;
     const s = saved.current;
-    if (scanSig !== null && s && s.sig === scanSig) { setInto(s.into); setDone(new Set(s.done)); } else { setInto({}); setDone(new Set()); }
-    history.current = []; setSteps(0); setApplied(`${folder}|${scanSig}`);
-  }, [hydrated, folder, scanSig, scanReady]);
+    if (s && s.sig === scanSig) { setInto(s.into); setDone(new Set(s.done)); } else { setInto({}); setDone(new Set()); }
+    history.current = []; setSteps(0); setApplied(key);
+  }, [hydrated, folder, scanSig, scanReady, applied]);
 
   // 3. Save a moment after every change.
   const ready = !!folder && applied === `${folder}|${scanSig}`;
   useEffect(() => {
     if (!folder || !ready) return;
     const data = { custom: list, into, done: [...done], sig: scanSig };
+    saved.current = { sig: scanSig, into, done: [...done] };
     latest.current = { folder, data };
     try { if (list.length) localStorage.setItem(KEY(folder), JSON.stringify(list)); else localStorage.removeItem(KEY(folder)); } catch { /* private mode or full */ }
-    const h = window.setTimeout(() => { api.putWork(folder, data).catch(() => {}); latest.current = null; }, 700);
+    const h = window.setTimeout(() => { api.putWork(folder, data).catch(() => {}); latest.current = null; }, 100);
     return () => window.clearTimeout(h);
   }, [list, into, done, ready, folder, scanSig]);
   useEffect(() => {                                                    // closing the tab inside that moment must not lose the last change

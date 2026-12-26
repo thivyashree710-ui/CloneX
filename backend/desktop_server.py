@@ -62,6 +62,11 @@ def main() -> int:
     os.environ["DIF_CACHE_DIR"] = str(data / "cache")
     os.environ.setdefault("DIF_LOG_FILE", str(data / "clonex.log"))   # the one log file
     os.environ["DIF_APP_VERSION"] = version                       # so the log says which CloneX version ran
+    learned = data / "learned"                                    # class corrections: start from the ones shipped with the app, then this PC adds its own
+    shipped = bundled("data", "learned", "learned.npz")
+    if shipped.is_file() and not (learned / "learned.npz").is_file():
+        learned.mkdir(parents=True, exist_ok=True); (learned / "learned.npz").write_bytes(shipped.read_bytes())
+    os.environ["DIF_LEARNED_DIR"] = str(learned)
     os.environ.setdefault("DIF_DEEP", "1")                       # the AI look-alike check: runs on the OpenVINO copy of DINOv2 in data/models (no PyTorch); it turns itself off if that copy is missing
     dist = bundled("frontend_dist")
     if dist.is_dir():

@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Star } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { DupGroup } from "../types";
 import { bytes, dims } from "../services/format";
 import { getZoom, wheelFactor } from "../services/zoom";
@@ -61,15 +61,75 @@ function LazyRow({ root, n, px, cols, eager, render }: { root: HTMLElement | nul
 export type Preview = { gid: number; path: string } | null;
 
 /** Centre: every duplicate group in one scrolling list (no pages). Click a picture to preview it on the left; drag a box over pictures to select them. */
+/** Pictures in the order shown: the scan's vehicle-by-vehicle order when it has rows, otherwise the one to keep first. */
+const inOrder = (g: DupGroup, keep: string) => g.members.some((m) => m.row) ? g.members : [...g.members].sort((a, b) => Number(b.path === keep) - Number(a.path === keep));
+
 export function GroupList(p: { sortBy: string; onFindSimilar: () => void; isUncertain: (g: DupGroup) => boolean; onApprove: (g: DupGroup) => void; onReject: (g: DupGroup) => void; thumbPx: number; setThumbPx: (f: (n: number) => number) => void; onCompare: (g: DupGroup) => void; canDeleteCopies: boolean; onDeleteExtras: (paths: string[]) => void; done: Set<number>; onToggleDone: (id: number) => void; onMerge: (from: number, to: number) => void; onMovePaths: (paths: Set<string>, target: number | "new") => void; onNoMatch: (paths: Set<string>) => void; classes: string[]; classCounts: Map<string, number>; onPickClass: (name: string) => void; onClassifyGroup: (id: number, name: string) => void; onPutClass: (name: string, paths?: Set<string>, gid?: number) => void; onCopyPaths: (paths: string[]) => void; suggestions: Map<number, { cls: string; conf: number; second: string; secondConf: number; folder?: boolean }>; onEditClasses: () => void; onDownloadList: (paths: string[]) => void; mergeTargets: DupGroup[]; onContext: (e: React.MouseEvent, path: string) => void; onPutBack: (paths: Set<string>) => void; onDelete: (id: number) => void; onRename: (id: number, name: string) => void; groups: DupGroup[]; activeId: number | null; setActiveId: (id: number) => void; selected: Set<string>; setSelected: (f: (s: Set<string>) => Set<string>) => void; keeps: Record<number, string>; preview: Preview; setPreview: (v: Preview) => void; status: "idle" | "running" | "done" }) {
   const px = p.thumbPx;
   const [renaming, setRenaming] = useState<DupGroup | null>(null);
+  const [dragOverGid, setDragOverGid] = useState<number | null>(null);
+  const [dragOverRow, setDragOverRow] = useState<string | null>(null);
+  const dragData = useRef<{ fromGid: number; paths: string[] } | null>(null);
+  const [rowOverrides, setRowOverrides] = useState<Record<number, DupGroup["members"]>>({});
+  const membersOf = (g: DupGroup) => {
+    const ov = rowOverrides[g.id];
+    if (!ov) return inOrder(g, keepOf(g));
+    const live = new Map(g.members.map((m) => [m.path, m]));
+    const seen = new Set<string>();
+    const kept: DupGroup["members"] = [];
+    for (const m of ov) {
+      const cur = live.get(m.path);
+      if (cur) { kept.push({ ...cur, row: m.row }); seen.add(m.path); }
+    }
+    for (const m of inOrder(g, keepOf(g))) {
+      if (!seen.has(m.path)) kept.push(m);
+    }
+    return kept;
+  };
+  const rowsOf = (g: DupGroup) => {
+    const ms = membersOf(g), rows: DupGroup["members"][] = [];
+    for (const m of ms) {
+      if (m.row || !rows.length) rows.push([m]);
+      else rows[rows.length - 1].push(m);
+    }
+    return rows;
+  };
+  const moveToRow = (g: DupGroup, paths: string[], targetPath: string) => {
+    const cur = [...membersOf(g)], movingSet = new Set(paths);
+    if (movingSet.has(targetPath)) return;
+    const moving: DupGroup["members"] = [];
+    const rest: DupGroup["members"] = [];
+    for (let i = 0; i < cur.length; i++) {
+      const m = cur[i];
+      if (movingSet.has(m.path)) {
+        moving.push({ ...m, row: false });
+        if (m.row && i + 1 < cur.length && !movingSet.has(cur[i + 1].path)) cur[i + 1] = { ...cur[i + 1], row: true };
+      } else rest.push(m);
+    }
+    const idx = rest.findIndex((m) => m.path === targetPath);
+    if (idx < 0) return;
+    rest.splice(idx + 1, 0, ...moving);
+    setRowOverrides((prev) => ({ ...prev, [g.id]: rest }));
+  };
   const folderView = p.groups.some((g) => g.folder);
   /** What "Merge into" and "Move to" offer: class names only (plus any other name you gave a group), never "Group 4". */
   const targetNames = (() => { const seen = new Set(p.classes.map((c) => c.toLowerCase())); return [...p.classes, ...p.mergeTargets.filter((x) => x.name && !x.auto && !seen.has(x.name.toLowerCase())).map((x) => x.name!)]; })();
   const ref = useRef<HTMLDivElement | null>(null);
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
   const setRoot = useCallback((el: HTMLDivElement | null) => { ref.current = el; setRootEl(el); }, []);
+  useEffect(() => {
+    if (!rootEl) return;
+    const onWinDragOver = (e: DragEvent) => {
+      if (!dragData.current && !e.dataTransfer?.types.includes("application/x-clonex-paths")) return;
+      const r = rootEl.getBoundingClientRect();
+      if (e.clientY < r.top + 120) rootEl.scrollTop -= 24;
+      else if (e.clientY > r.bottom - 120) rootEl.scrollTop += 24;
+    };
+    const onWinDragEnd = () => { dragData.current = null; setDragOverGid(null); setDragOverRow(null); };
+    window.addEventListener("dragover", onWinDragOver);
+    window.addEventListener("dragend", onWinDragEnd);
+    return () => { window.removeEventListener("dragover", onWinDragOver); window.removeEventListener("dragend", onWinDragEnd); };
+  }, [rootEl]);
   useEffect(() => { ref.current?.scrollTo({ top: 0 }); }, [p.sortBy]);   // a new sort order starts at the top, so its first groups are what you see
   const [cols, setCols] = useState(8);           // how many pictures fit in one row (the pictures are squares, so the height of a group is known without drawing it)
   useEffect(() => {
@@ -255,9 +315,22 @@ export function GroupList(p: { sortBy: string; onFindSimilar: () => void; isUnce
     const found = hotRef.current; hotRef.current = new Set(); setHot(new Set()); setBand(null);
     p.setSelected((s) => { const n = new Set(s); found.forEach((x) => { if (d.flip && n.has(x)) n.delete(x); else n.add(x); }); return n; });
   };
+  const getDragPayload = (e: React.DragEvent): { fromGid: number; paths: string[] } | null => {
+    if (dragData.current) return dragData.current;
+    const raw = e.dataTransfer.getData("application/x-clonex-paths");
+    if (!raw) return null;
+    try { return JSON.parse(raw) as { fromGid: number; paths: string[] }; } catch { return null; }
+  };
+  const isDraggingPic = (e: React.DragEvent) => !!dragData.current || e.dataTransfer.types.includes("application/x-clonex-paths");
   return (
     <section aria-label="Duplicate groups" className="flex min-h-0 flex-1 flex-col">
       <div ref={setRoot} role="listbox" aria-label="Groups of duplicate pictures" title="Click a picture to select it (click again to unselect) and see it on the left. Arrow keys move between pictures, Space selects it. Drag a box to select several." tabIndex={0} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+        onDragOver={(e) => {
+          if (!rootEl || !isDraggingPic(e)) return;
+          const r = rootEl.getBoundingClientRect();
+          if (e.clientY < r.top + 80) rootEl.scrollTop -= 18;
+          else if (e.clientY > r.bottom - 80) rootEl.scrollTop += 18;
+        }}
         onClickCapture={(e) => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }} className="relative min-h-0 flex-1 touch-pan-y overflow-auto select-none [overscroll-behavior:contain]">
         <div className="sticky top-0 z-20">
         {pickedPaths.length > 0 && (
@@ -283,7 +356,16 @@ export function GroupList(p: { sortBy: string; onFindSimilar: () => void; isUnce
           const on = g.id === p.activeId, n = g.members.filter((m) => p.selected.has(m.path)).length;
           return (
             <div key={g.id} data-gid={g.id} role="option" aria-selected={on} onClick={(e) => { p.setActiveId(g.id); if (!(e.target as HTMLElement).closest("[data-path],button,select,input,a,label")) tickGroup(g, e); }}   /* a click on the empty part of a group ticks the whole group */
-              className={`scroll-mt-40 cursor-pointer border-b border-line px-6 py-3 ${on ? "bg-card shadow-[inset_3px_0_0_var(--color-accent)]" : "hover:bg-panel"}`}>
+              onDragOver={(e) => { if (isDraggingPic(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragOverGid !== g.id) setDragOverGid(g.id); } }}
+              onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverGid === g.id) setDragOverGid(null); }}
+              onDrop={(e) => {
+                const payload = getDragPayload(e);
+                dragData.current = null; setDragOverGid(null); setDragOverRow(null);
+                if (!payload || !payload.paths.length || payload.fromGid === g.id) return;
+                e.preventDefault();
+                p.onMovePaths(new Set(payload.paths), g.id);
+              }}
+              className={`scroll-mt-40 cursor-pointer border-b border-line px-6 py-3 ${dragOverGid === g.id ? "ring-2 ring-[var(--color-accent)] bg-card-hi" : on ? "bg-card shadow-[inset_3px_0_0_var(--color-accent)]" : "hover:bg-panel"}`}>
               <div onClick={(e) => { if ((e.target as HTMLElement).closest("button,select,input,a,label")) return; p.setActiveId(g.id); tickGroup(g, e); }}
                 title="Click here to add this whole group to your selection. Click again to remove it. Other groups you already picked stay selected."
                 className="-mx-2 mb-1 flex flex-nowrap items-center gap-x-2 overflow-x-auto whitespace-nowrap rounded-sm px-2 py-1.5 text-[13px] hover:bg-ink/5">
@@ -326,16 +408,50 @@ export function GroupList(p: { sortBy: string; onFindSimilar: () => void; isUnce
                 </span>}
               </div>
               <LazyRow root={rootEl} n={g.members.length} px={px} cols={cols} eager={gIdx < 3} render={() => (
-                <div className="flex flex-wrap gap-1.5">
-                {[...g.members].sort((a, b) => Number(b.path === keepOf(g)) - Number(a.path === keepOf(g))).map((m) => {
+                <div className="flex flex-col gap-1.5">
+                {rowsOf(g).map((rowMembers, rIdx) => {
+                  const rowKey = `${g.id}:${rIdx}`;
+                  return (
+                  <div key={rIdx}
+                    onDragOver={(e) => { if (isDraggingPic(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragData.current?.fromGid === g.id && dragOverRow !== rowKey) setDragOverRow(rowKey); } }}
+                    onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dragOverRow === rowKey) setDragOverRow(null); }}
+                    onDrop={(e) => {
+                      const payload = getDragPayload(e);
+                      if (!payload || !payload.paths.length || payload.fromGid !== g.id) return;
+                      e.preventDefault(); e.stopPropagation();
+                      dragData.current = null; setDragOverGid(null); setDragOverRow(null);
+                      moveToRow(g, payload.paths, rowMembers[rowMembers.length - 1].path);
+                    }}
+                    className={`flex flex-wrap gap-1.5 w-full rounded-xs ${rIdx > 0 ? "border-t border-line pt-2 mt-0.5" : ""} ${dragOverRow === rowKey ? "ring-2 ring-[var(--color-accent)] bg-accent-soft/40" : ""}`}>
+                {rowMembers.map((m) => {
                   const keep = m.path === keepOf(g), mk = hot.has(m.path) ? (drag.current?.flip ? !p.selected.has(m.path) : true) : p.selected.has(m.path);
                   const view = p.preview?.path === m.path;
                   return (
-                    <span key={m.path} onContextMenu={(e) => p.onContext(e, m.path)} data-path={m.path} title={`${m.name} · ${dims(m.width, m.height)} · ${bytes(m.size)}`} style={{ width: px, height: px }}
+                    <Fragment key={m.path}>
+                    <span draggable onPointerDown={(e) => e.stopPropagation()}
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        const sel = g.members.filter((x) => p.selected.has(x.path)).map((x) => x.path);
+                        const paths = p.selected.has(m.path) && sel.length ? sel : [m.path];
+                        dragData.current = { fromGid: g.id, paths };
+                        e.dataTransfer.setData("application/x-clonex-paths", JSON.stringify({ fromGid: g.id, paths }));
+                        e.dataTransfer.setData("text/plain", paths[0]);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragEnd={() => { dragData.current = null; setDragOverGid(null); setDragOverRow(null); }}
+                      onDragOver={(e) => { if (isDraggingPic(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } }}
+                      onDrop={(e) => {
+                        const payload = getDragPayload(e);
+                        if (!payload || !payload.paths.length || payload.fromGid !== g.id) return;
+                        e.preventDefault(); e.stopPropagation();
+                        dragData.current = null; setDragOverGid(null); setDragOverRow(null);
+                        moveToRow(g, payload.paths, m.path);
+                      }}
+                      onContextMenu={(e) => p.onContext(e, m.path)} data-path={m.path} title={`${m.name} · ${dims(m.width, m.height)} · ${bytes(m.size)}`} style={{ width: px, height: px }}
                       onClick={(e) => {
                         e.stopPropagation(); window.getSelection()?.removeAllRanges(); p.setActiveId(g.id);
                         if (e.shiftKey && p.preview?.gid === g.id && p.preview.path !== m.path) {                                    // Shift + click: tick the pictures between the open one and this one
-                          const order = [...g.members].sort((a, b) => Number(b.path === keepOf(g)) - Number(a.path === keepOf(g))).map((x) => x.path);
+                          const order = inOrder(g, keepOf(g)).map((x) => x.path);
                           const i = order.indexOf(p.preview.path), j = order.indexOf(m.path);
                           if (i >= 0 && j >= 0) { const [lo, hi] = i < j ? [i, j] : [j, i]; p.setSelected((s) => { const n = new Set(s); order.slice(lo, hi + 1).forEach((x) => n.add(x)); return n; }); }
                         } else toggle(m.path);                                                                                       // a click on the picture ticks it, a second click unticks it
@@ -347,7 +463,10 @@ export function GroupList(p: { sortBy: string; onFindSimilar: () => void; isUnce
                         onClick={(e) => { e.stopPropagation(); toggle(m.path); }}
                         className={`absolute top-0.5 left-0.5 grid size-5 place-items-center rounded-xs border text-[13px] leading-none transition-opacity ${p.selected.has(m.path) ? "border-danger bg-danger text-white opacity-100" : "border-line-strong bg-card/90 text-transparent opacity-0 group-hover/t:opacity-100 focus-visible:opacity-100"}`}>✓</button>
                       {keep && !g.name && !g.folder && <span className="absolute bottom-0.5 left-0.5 rounded-xs bg-ink px-1 text-[11px] leading-4 text-canvas"><Star size={9} className="mr-0.5 inline" aria-hidden="true" />Keep</span>}
-                    </span>);
+                    </span></Fragment>);
+                })}
+                  </div>
+                  );
                 })}
                 </div>
               )} />

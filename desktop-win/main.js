@@ -25,7 +25,7 @@ function startEngine() {
     const py = process.platform === "win32" ? path.join(dir, "python", "python.exe") : (process.env.CLONEX_PY || (app.isPackaged ? path.join(dir, "python", "bin", "python3") : path.join(__dirname, "..", ".venv", "bin", "python")));
     const args = [path.join(root, "desktop_server.py"), "--data-dir", path.join(app.getPath("userData"), "data"), "--parent-pid", String(process.pid)];
     let err = "", out = "", done = false;
-    engine = spawn(py, args, { cwd: root, windowsHide: true, env: { ...process.env, DIF_LOG_FILE: logPath(), PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1", DIF_SUGGEST: "0", DIF_DEEP: "1" } });
+    engine = spawn(py, args, { cwd: root, windowsHide: true, env: { ...process.env, DIF_LOG_FILE: logPath(), PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1", DIF_SUGGEST: "1", DIF_DEEP: "1" } });
     const fail = (m) => { if (!done) { done = true; clearTimeout(timer); reject(new Error(m)); } };
     const timer = setTimeout(() => fail("The engine did not answer within 60 seconds.\n" + err), 60000);
     engine.on("error", (e) => fail("Could not start the engine: " + e.message + "\n(" + py + ")"));

@@ -1,4 +1,5 @@
 from __future__ import annotations
+import threading
 import hashlib, mimetypes, os, shutil, subprocess
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -441,6 +442,21 @@ def suggest_class(body: dict, request: Request, roots=Depends(get_roots)):
     if not ok:
         raise HTTPException(400, "none of these are pictures in your authorised folders")
     return sg.suggest(ok)
+
+
+@router.post("/learn")
+def learn_class(body: dict, request: Request, roots=Depends(get_roots)):
+    """The person put pictures in a class: remember it, so the next scan gets similar pictures right. Runs in the background."""
+    sg = request.app.state.suggester
+    raw, name = body.get("paths"), " ".join(str(body.get("class", "")).split())[:40]
+    if not isinstance(raw, list) or not raw or len(raw) > 5000 or not all(isinstance(x, str) for x in raw) or not re.fullmatch(r"[\w -]+", name):
+        raise HTTPException(400, "paths and a class name are needed")
+    if not sg.available:
+        raise HTTPException(503, "class suggestions are not set up on this computer")
+    ok = [str(src) for _raw, src, why in _pictures(raw, roots) if src is not None and why is None]
+    if ok:
+        threading.Thread(target=lambda: [sg.learn(ok[i:i + 64], name) for i in range(0, len(ok), 64)], daemon=True).start()
+    return {"queued": len(ok)}
 
 
 # ------------------------------------------------------------------ the class names used for labelling (the same list on every computer)

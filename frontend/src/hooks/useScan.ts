@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../services/api";
+import { api, ApiError } from "../services/api";
 import type { DupGroup, ScanStatus, Sensitivity } from "../types";
 
 /** Owns the duplicate scan for the open folder: starts/stops it, polls progress, and loads the finished groups. */
@@ -52,7 +52,11 @@ export function useScan(folder: string | null, onError: (m: string) => void) {
         if (token !== alive.current) return;
         setScan(s);
         if (s.status === "error") onError(s.message || "The scan failed");
-      } catch (e) { onError(e instanceof Error ? e.message : String(e)); window.clearInterval(h); }
+      } catch (e) {
+        window.clearInterval(h);
+        if (e instanceof ApiError && e.status === 404) { setScan(null); onError("The website was restarted, so this scan stopped. Start it again."); }
+        else onError(e instanceof Error ? e.message : String(e));
+      }
       finally { busy = false; }
     }, 500);
     return () => window.clearInterval(h);
@@ -75,7 +79,8 @@ export function useScan(folder: string | null, onError: (m: string) => void) {
   }, []);
   const reload = useCallback(() => { if (scan?.status === "done") void loadGroups(scan, alive.current).catch(() => {}); }, [scan, loadGroups]);
 
-  const cancel = useCallback(async () => { if (scan?.status === "running") { try { setScan(await api.cancelScan(scan.id)); } catch { /* already finished */ } } }, [scan]);
+  const cancel = useCallback(async () => { if (scan?.status === "running") { try { setScan(await api.cancelScan(scan.id)); }
+    catch (e) { if (e instanceof ApiError && e.status === 404) setScan(null); else onError(e instanceof Error ? e.message : String(e)); } } }, [scan, onError]);
 
   const pause = useCallback(async () => { if (scan?.status === "running") setScan(await api.pauseScan(scan.id).catch(() => scan)); }, [scan]);
   const resume = useCallback(async () => { if (scan?.status === "running") setScan(await api.resumeScan(scan.id).catch(() => scan)); }, [scan]);
