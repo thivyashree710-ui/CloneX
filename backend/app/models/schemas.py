@@ -10,7 +10,7 @@ class PathBody(BaseModel):
 class ScanBody(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     recursive: bool = False
-    sensitivity: Literal["strict", "balanced", "loose", "samevehicle", "everything", "label", "folders", "vehicle", "dupeguru"] = "balanced"
+    sensitivity: Literal["strict", "balanced", "loose", "samevehicle", "everything", "label", "folders", "vehicle", "dupeguru", "modelfree"] = "balanced"
     apart: bool = False              # never put pictures from different folders in one group (for class-sorted folders)
     force: bool = False              # True = scan again even when nothing changed since the saved scan
     rotations: bool = False          # also match pictures turned 90 degrees (slower, more false matches)

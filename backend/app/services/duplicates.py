@@ -388,6 +388,9 @@ def find_groups(records: list[dict], sens: str | int = "balanced", thorough: boo
                 progress=lambda stage, done, total: None, db=None, note=lambda m: None, apart: bool = False) -> list[dict]:
     """records: {path,size,mtime_ns,sha256,phash,dhash,ahash,sig,hist,emb}. Returns [{stage, method, similarity, files}]."""
     if sens == "label": return label_groups(records, cancel, progress, db, note, apart)
+    if sens == "modelfree":                     # "No AI": hashes, colour, HOG and ORB only (services/modelfree.py)
+        from .modelfree import modelfree_groups
+        return modelfree_groups(records, cancel, progress, note, apart)
     if sens == "dupeguru": return dupeguru_groups(records, cancel, progress, note, apart)   # extra option: dupeGuru-style 15x15 colour blocks only
     cfg = SENS[sens] if isinstance(sens, str) else dict(SENS["balanced"], hash=int(sens))
     last = LAST_STAGE[sens] if isinstance(sens, str) else 1
@@ -925,6 +928,164 @@ def group_records(records: list[dict], threshold: int, cancel: threading.Event |
     return find_groups(records, threshold, thorough=False, deep=False, cancel=cancel)
 
 
+REVIEW = "Review Required"
+CATEGORY_ORDER = ["Car", "SUV / Jeep", "Truck / Lorry", "Bus / Mini Bus", "Van / LCV", "Auto-rickshaw", "Two-wheeler", "Tractor", "Construction Vehicle", "Bicycle", "Other", REVIEW]
+# reference folder name (or a class you typed) -> main category. Brand (Eicher) and axle count are attributes, not categories.
+CATEGORY_OF = {"car": "Car", "suv": "SUV / Jeep", "jeep": "SUV / Jeep", "eicher": "Truck / Lorry", "truck": "Truck / Lorry", "truck_2axle": "Truck / Lorry", "truck_3axle": "Truck / Lorry",
+               "truck_4axle": "Truck / Lorry", "truck_6axle": "Truck / Lorry", "multi_axle": "Truck / Lorry", "bus": "Bus / Mini Bus", "mini_bus": "Bus / Mini Bus", "van": "Van / LCV", "lcv": "Van / LCV",
+               "auto_rickshaw": "Auto-rickshaw", "two_wheeler": "Two-wheeler", "tracktor": "Tractor", "tracktor_trailer": "Tractor", "others_earth_mover": "Construction Vehicle", "cycle": "Bicycle", "person": "Other", "review required": "Review Required"}
+REVIEW_BELOW, REVIEW_MARGIN = 0.5, 0.15      # chosen on a validation half of the labelled reference pictures (experiments/clonex-audit)
+
+
+def decide_category(ans: dict | None, below: float = REVIEW_BELOW, margin: float = REVIEW_MARGIN) -> tuple[str, float]:
+    """(main category or Review Required, confidence). The two best classes add up when they are the same category (all truck classes are trucks);
+    otherwise the winner must lead the runner-up by `margin`."""
+    if not ans: return REVIEW, 0.0
+    first, second = CATEGORY_OF.get(str(ans["class"]).lower(), "Other"), CATEGORY_OF.get(str(ans.get("second") or "").lower())
+    p, q = float(ans["conf"]), float(ans.get("second_conf") or 0.0)
+    if second == first: p, q = min(1.0, p + q), 0.0
+    return (first, p) if p >= below and p - q >= margin else (REVIEW, p)
+
+
+SAME_VEHICLE = 0.50          # Re-ID cosine distance for one row (average linkage): keeps blurry/angled frames of one vehicle & look-alikes together without chaining unrelated blobs
+
+
+ONE_VEHICLE = 0.40           # stricter than SAME_VEHICLE: these pictures get ONE class. 156 hand-checked pictures: no two vehicles that differ in class joined
+
+
+NIGHT_SPREAD = 3.0           # infrared night frames have no colour. Sampled: 72% of night pictures are under this, at most 1% of any daytime set
+NIGHT_VEHICLE = 0.20         # their row limit: at 0.50 most strangers in headlight glare were grouped together, at 0.20 almost none
+
+
+def is_night(path: str) -> bool:
+    try:
+        with Image.open(path) as im:
+            a = np.asarray(im.convert("RGB").resize((32, 32)), np.int16)
+    except Exception:
+        return False
+    return float((a.max(2) - a.min(2)).mean()) < NIGHT_SPREAD
+
+
+def night_apart(d: np.ndarray, paths: list[str]) -> np.ndarray:
+    """Push night pictures further from everything, so only a very close match (NIGHT_VEHICLE at the usual row limit) puts one in a group."""
+    night = np.array([is_night(p) for p in paths])
+    if not night.any(): return d
+    i, j = np.triu_indices(len(paths), 1)                                      # same order as pdist
+    return np.where(night[i] | night[j], d * (SAME_VEHICLE / NIGHT_VEHICLE), d)
+
+
+FOLLOW = 0.15                # an unsure picture takes a sure picture's class only when this close (on sure pictures that agreed 97-100% of the time)
+
+
+def follow_look_alikes(verdict: dict, vectors: dict, keep: set) -> None:
+    """Review Required pictures take the class of their closest sure look-alike. `keep`: pictures the person marked for review themselves."""
+    unsure = [p for p in vectors if verdict[p][0] == REVIEW and p not in keep]
+    sure = [p for p in vectors if verdict[p][0] != REVIEW]
+    if not unsure or not sure: return
+    d = 1 - np.array([vectors[p] for p in unsure], np.float32) @ np.array([vectors[p] for p in sure], np.float32).T
+    night = np.array([is_night(p) for p in sure])
+    for i, p in enumerate(unsure):
+        row = np.where(night | is_night(p), d[i] * (SAME_VEHICLE / NIGHT_VEHICLE), d[i])
+        j = int(row.argmin())
+        if row[j] < FOLLOW: verdict[p] = (verdict[sure[j]][0], verdict[p][1])
+
+
+def same_vehicles(got: dict) -> list[list[str]]:
+    """Paths of the pictures that are surely one vehicle (average linkage on the Re-ID vectors); only clusters of two or more."""
+    if not 1 < len(got) <= 6000: return []                                     # shortcut: whole distance matrix in memory, as in look_alike_order
+    from scipy.cluster.hierarchy import linkage, fcluster
+    from scipy.spatial.distance import pdist
+    paths = list(got)
+    d = night_apart(pdist(np.array([got[p] for p in paths], np.float32), "cosine").clip(0), paths)
+    lab = fcluster(linkage(d, "average"), ONE_VEHICLE, "distance")
+    by: dict[int, list[str]] = {}
+    for p, k in zip(paths, lab): by.setdefault(k, []).append(p)
+    return [g for g in by.values() if len(g) > 1]
+
+
+ROW_SIZE, ROW_MAX = 6, 10    # pictures with no other frame of their vehicle are set out in rows of look-alikes: about 6, never more than 10
+
+
+LONG_ROW, TIGHT = 12, 0.35   # a row longer than this must really be one vehicle: it is cut again at this stricter distance (a true run of frames stays whole)
+
+
+def split_loose(d: np.ndarray, lab: np.ndarray) -> np.ndarray:
+    """Re-cut the long clusters of `lab` (condensed distances `d`) so that look-alikes of different vehicles do not make one long row."""
+    from scipy.cluster.hierarchy import linkage, fcluster
+    from scipy.spatial.distance import squareform
+    full, out = squareform(d), lab.copy()
+    for k in np.flatnonzero(np.bincount(lab) > LONG_ROW):
+        i = np.flatnonzero(lab == k)
+        out[i] = out.max() + fcluster(linkage(squareform(full[np.ix_(i, i)], checks=False), "average"), TIGHT, "distance")
+    return out
+
+
+def similar_rows(vectors: np.ndarray) -> list[list[int]]:
+    """Cut pictures into short rows of look-alikes (plain likeness, no night limit: a row here does not claim it is one vehicle). No row of one."""
+    n = len(vectors)
+    if n < 4: return [list(range(n))] if n else []
+    from scipy.cluster.hierarchy import linkage, leaves_list, fcluster
+    from scipy.spatial.distance import pdist, squareform
+    d = pdist(vectors, "cosine").clip(0); z = linkage(d, "average"); full = squareform(d)
+    lab = fcluster(z, max(1, round(n / ROW_SIZE)), "maxclust"); size = np.bincount(lab)
+    big = np.flatnonzero(size[lab] > 1)
+    if len(big):
+        for i in np.flatnonzero(size[lab] == 1): lab[i] = lab[big[full[i, big].argmin()]]     # one on its own joins its closest look-alike's row
+    rows: dict[int, list[int]] = {}
+    for i in leaves_list(z): rows.setdefault(int(lab[i]), []).append(int(i))
+    # a row that is still long is cut into pieces; its pictures are in leaf order, so neighbours stay the most alike
+    return [[int(i) for i in piece] for r in rows.values() for piece in np.array_split(r, -(-len(r) // ROW_MAX))]
+
+
+def look_alike_order(files: list[dict], scan=None, must_link: list[list[str]] | None = None, vectors: dict | None = None) -> list[dict]:
+    """The same pictures, vehicle by vehicle (vehicle Re-ID likeness, else colour + shape): each vehicle's frames together, the first picture of each
+    marked "row" so the page starts a new line there; pictures seen only once come last, in short rows of look-alikes. Any failure keeps the order given."""
+    if not 2 < len(files) <= 6000: return files                              # shortcut: whole distance matrix in memory; above this the given order stays
+    try:
+        from scipy.cluster.hierarchy import linkage, leaves_list, optimal_leaf_ordering, fcluster
+        from scipy.spatial.distance import pdist, squareform
+        if vectors:
+            got = {f["path"]: vectors[f["path"]] for f in files if f["path"] in vectors}
+        elif ReID.available() is None:
+            got = ReID.embed([f["path"] for f in files], getattr(scan, "cancel", None))
+        else:
+            got = {}
+            for f in files:
+                h = np.asarray(f.get("hist") if f.get("hist") is not None else [], np.float32)
+                if h.size: got[f["path"]] = h / (np.linalg.norm(h) + 1e-9)
+        have = [f for f in files if f["path"] in got]
+        if len(have) < 3: return files
+        d = pdist(np.array([got[f["path"]] for f in have], np.float32), "cosine").clip(0)
+        d = night_apart(d, [f["path"] for f in have])
+        if must_link:
+            pos = {f["path"]: idx for idx, f in enumerate(have)}
+            mat = squareform(d)
+            for grp in must_link:
+                idxs = [pos[p] for p in grp if p in pos]
+                for a in range(len(idxs)):
+                    for b in range(a + 1, len(idxs)):
+                        mat[idxs[a], idxs[b]] = mat[idxs[b], idxs[a]] = 0.0
+            d = squareform(mat, checks=False)
+        z = linkage(d, "average")
+        if len(have) <= 1500: z = optimal_leaf_ordering(z, d)                  # best neighbour order; too slow for very large groups
+        lab = split_loose(d, fcluster(z, SAME_VEHICLE, "distance")); size = np.bincount(lab); order = leaves_list(z)
+        first = {}                                                              # keep each row's pictures side by side, rows in leaf order
+        for n, i in enumerate(order): first.setdefault(lab[i], n)
+        order = sorted(order, key=lambda i: first[lab[i]])
+        out, last = [], None
+        for i in [i for i in order if size[lab[i]] > 1]:
+            out.append(dict(have[i], row=True) if lab[i] != last else have[i]); last = lab[i]
+        alone = [i for i in order if size[lab[i]] == 1]
+        for row in similar_rows(np.array([got[have[i]["path"]] for i in alone], np.float32)):
+            out += [dict(have[alone[k]], row=True) if n == 0 and out else have[alone[k]] for n, k in enumerate(row)]
+        rest = [f for f in files if f["path"] not in got]                       # unreadable pictures
+        if rest and out: rest[0] = dict(rest[0], row=True)
+        return out + rest
+    except InterruptedError: raise
+    except Exception as e:
+        log.warning("look-alike ordering skipped: %s", e); return files
+
+
 def suggest_keep(members: list[dict]) -> str:
     """A suggestion only: highest resolution, then largest file, then oldest. Nothing is ever deleted automatically."""
     return max(members, key=lambda m: ((m.get("width") or 0) * (m.get("height") or 0), m["size"], -m["mtime_ns"]))["path"]
@@ -1103,20 +1264,7 @@ class ScanManager:
             fp = set(g.pop("forced", []))
             if fp and len(g["files"]) >= len(fp) + 2:
                 mv = [f for f in g["files"] if f["path"] in fp]; g["files"] = [f for f in g["files"] if f["path"] not in fp]; pool += [(g, f) for f in mv]
-        ver = "dinov2-base|" + str(getattr(sg, "ref_name", "full_base"))
-        have = self.db.get_classes([(f["path"], f["size"], f["mtime_ns"]) for _, f in pool], ver)
-        todo = [f for _, f in pool if f["path"] not in have]
-        s.phase = "vehicle"; s.stage_total = len(pool); s.stage_done = len(have)
-        for c0 in range(0, len(todo), 32):
-            while not s.resume.wait(0.2):
-                if s.cancel.is_set(): raise InterruptedError()
-            if s.cancel.is_set(): raise InterruptedError()
-            chunk = todo[c0:c0 + 32]; res = sg.classify([f["path"] for f in chunk])
-            if not isinstance(res, dict) or res.get("error") or "each" not in res: break      # the helper failed: keep the best-guess joins as they were
-            save = []
-            for f, o_ in zip(chunk, res["each"]):
-                if o_: have[f["path"]] = o_; save.append((f["path"], f["size"], f["mtime_ns"], ver, o_["class"], o_["conf"], o_["second"], o_["second_conf"]))
-            self.db.put_classes(save); s.stage_done = len(have)
+        have = self._classify(s, [f for _, f in pool])
         by: dict[str, list[tuple[float, dict]]] = {}
         for _, f in pool:
             h = have.get(f["path"])
@@ -1131,43 +1279,112 @@ class ScanManager:
             if f["path"] not in typed: g["files"].append(f)               # not typed: back to its best-guess group
         return raw
 
+    def _classify(self, s: Scan, files: list[dict]) -> dict:
+        """Vehicle class of each picture from the helper, cached in the database. Stops early (keeping what it has) if the helper fails."""
+        sg = self.suggester; ver = "dinov2-base|" + str(getattr(sg, "ref_name", "full_base"))
+        if getattr(sg, "learned_rev", 0): ver += f"|L{sg.learned_rev}.close85"     # .close85: how corrections apply; change it when that rule changes
+        have = self.db.get_classes([(f["path"], f["size"], f["mtime_ns"]) for f in files], ver)
+        todo = [f for f in files if f["path"] not in have]
+        s.phase = "vehicle"; s.stage_total = len(files); s.stage_done = len(have)
+        for c0 in range(0, len(todo), 8):     # small batches: Pause and Stop act between batches
+            while not s.resume.wait(0.2):
+                if s.cancel.is_set(): raise InterruptedError()
+            if s.cancel.is_set(): raise InterruptedError()
+            chunk = todo[c0:c0 + 8]; res = sg.classify([f["path"] for f in chunk])
+            if not isinstance(res, dict) or res.get("error") or "each" not in res: break      # the helper failed: callers keep their groups as they were
+            save = []
+            for f, o_ in zip(chunk, res["each"]):
+                if o_: have[f["path"]] = o_; save.append((f["path"], f["size"], f["mtime_ns"], ver, o_["class"], o_["conf"], o_["second"], o_["second_conf"]))
+            self.db.put_classes(save); s.stage_done = len(have)
+        return have
+
+    def _typed_modelfree(self, s: Scan, raw: list[dict], good: list[dict]) -> list[dict]:
+        """Type + same vehicle level. The model-free engine's groups stay as they are (same vehicle / same picture); each is named and sorted by its
+        vehicle type (helper vote weighted by confidence). NOTHING is left in No match: a leftover joins the group of ITS type that holds its most similar
+        picture (model-free distance); if its type has no group, the leftovers of that type form one; a picture with no usable type, or alone in its type,
+        joins the most similar group of any type. Joined pictures are best guesses and the group title says how many."""
+        sg = self.suggester
+        if s.sensitivity != "modelfree": return raw
+        used = {f["path"] for g in raw for f in g["files"]}; left = [f for f in good if f["path"] not in used]
+        have = self._classify(s, [f for g in raw for f in g["files"]] + left) if (sg is not None and sg.available) else {}
+        fam = lambda h: self.FAMILY.get(h["class"], h["class"]) if h and h["conf"] >= self.VEHICLE_MIN else None
+        nice = lambda c: "Truck (any axles)" if c == "truck" else c.replace("_", " ").capitalize()
+        groups = []                                                        # [type, files, n_guess]
+        for g in raw:
+            votes: dict[str, float] = {}
+            for f in g["files"]:
+                c = fam(have.get(f["path"]))
+                if c: votes[c] = votes.get(c, 0.0) + have[f["path"]]["conf"]
+            groups.append([max(votes, key=votes.get) if votes else None, g, 0])
+        if left:
+            from .modelfree import _features, _distance                     # same picture measurements as the engine (no AI)
+            # shortcut: features are computed again for every picture here (~50 ms each); pass them out of the engine if big folders get slow
+            pics = [f for _, g, _ in groups for f in g["files"]] + left; idx = {f["path"]: k for k, f in enumerate(pics)}
+            feats = []
+            for k, f in enumerate(pics):
+                if k % 50 == 0:
+                    if s.cancel.is_set(): raise InterruptedError()
+                    s.phase = "attach"; s.stage_done, s.stage_total = k, len(pics)
+                feats.append(_features(f["path"]))
+            D = _distance(feats)[0]
+            lt = {f["path"]: fam(have.get(f["path"])) for f in left}
+            for c in {c for c in lt.values() if c} - {t for t, _, _ in groups}:            # a type with no group yet: its leftovers start one
+                fs = [f for f in left if lt[f["path"]] == c]
+                if len(fs) >= 2: groups.append([c, {"stage": "deep", "method": "near", "similarity": NEAR_REVIEW, "files": fs}, len(fs)]); used |= {f["path"] for f in fs}
+            for f in left:
+                if f["path"] in used: continue
+                c = lt[f["path"]]; cand = [x for x in groups if c and x[0] == c] or groups    # same type first, else any group
+                if not cand: continue
+                best = min(cand, key=lambda x: min(D[idx[f["path"]], idx[m["path"]]] for m in x[1]["files"]))
+                best[1]["files"].append(f); best[2] += 1; best[1]["similarity"] = min(best[1]["similarity"], NEAR_REVIEW)
+            if not groups and len(left) > 1:                                # nothing grouped at all: one group of everything, by best guess
+                groups.append([None, {"stage": "deep", "method": "near", "similarity": NEAR_REVIEW, "files": left}, len(left)])
+        for c, g, ng in groups:
+            g["title"] = (f"{nice(c)} · same vehicle" if c else "Type unsure · same vehicle") + (f" · +{ng} best guess" if ng else "")
+        return [g for _, g, _ in sorted(groups, key=lambda x: (x[0] is None, x[0] or "", -len(x[1]["files"])))]
+
     def _by_vehicle(self, s: Scan, good: list[dict]) -> list[dict]:
-        """One group per vehicle type, from the nearest labelled reference pictures. Suggestions only. Answers are saved after every chunk, so Stop loses nothing."""
+        """By class: exactly one group per class (every axle class on its own), from the labelled reference pictures. Surest pictures first. Suggestions only."""
         sg = self.suggester
         if sg is None or not sg.available:
             raise ValueError("The vehicle-type scan is not set up on this computer. It needs your labelled reference pictures and the helper program, so it only runs on the website.")
-        ver = "dinov2-base|" + str(getattr(sg, "ref_name", "full_base"))
-        rows = [(r["path"], r["size"], r["mtime_ns"]) for r in good]
-        have = self.db.get_classes(rows, ver)
-        todo = [r for r in good if r["path"] not in have]
-        log.info("scan #%s vehicle types: %d pictures, %d already known, %d to check", s.id, len(good), len(have), len(todo))
-        s.phase = "vehicle"; s.stage_total = len(good); s.stage_done = len(have)
-        for c0 in range(0, len(todo), 32):
-            while not s.resume.wait(0.2):                       # paused
-                if s.cancel.is_set(): raise InterruptedError()
-            if s.cancel.is_set(): raise InterruptedError()
-            chunk = todo[c0:c0 + 32]
-            res = sg.classify([r["path"] for r in chunk])
-            if not isinstance(res, dict) or res.get("error") or "each" not in res:
-                raise ValueError("The vehicle-type check stopped: " + str((res or {}).get("error", "no answer"))[:200])
-            save = []
-            for r, o in zip(chunk, res["each"]):
-                if o:
-                    have[r["path"]] = o
-                    save.append((r["path"], r["size"], r["mtime_ns"], ver, o["class"], o["conf"], o["second"], o["second_conf"]))
-            self.db.put_classes(save); s.stage_done = len(have)
-        by: dict[str, list[tuple[float, dict]]] = {}
+        have = self._classify(s, good)
+        if not have:
+            raise ValueError("The vehicle-type check stopped: " + str(getattr(sg, "error", "") or "no answer")[:200])
+        verdict = {r["path"]: decide_category(have.get(r["path"])) for r in good}
+        # copies of one picture (exact, resized, re-saved, edited: found across the whole folder, whatever class they got) share one category
+        try: copies = find_groups(good, "strict", cancel=s.cancel)
+        except InterruptedError: raise
+        except Exception as e: copies = []; log.warning("copy check skipped: %s", e)
+        vectors, vehicles = {}, []
+        if ReID.available() is None:
+            try:
+                vectors = ReID.embed([r["path"] for r in good], s.cancel)
+                vehicles = same_vehicles(vectors)
+            except InterruptedError: raise
+            except Exception as e: log.warning("same-vehicle check skipped: %s", e)
+        # copies of one picture, then all pictures of one vehicle, share the class most of them (by confidence) were given
+        for paths in [[f["path"] for f in g["files"]] for g in copies] + vehicles:
+            votes: dict[str, float] = {}
+            for x in paths:
+                c, p = verdict[x]
+                if c != REVIEW: votes[c] = votes.get(c, 0.0) + p
+            if votes:
+                best = max(votes, key=votes.get)
+                for x in paths: verdict[x] = (best, verdict[x][1])
+        follow_look_alikes(verdict, vectors, {p for p, a in have.items() if str(a["class"]).lower() == "review required"})
+        by: dict[str, list[tuple[float, dict]]] = {}                    # ONE group per main vehicle category; doubtful pictures in "Review Required"
         for r in good:
-            h = have.get(r["path"])
-            if h and h["conf"] >= self.VEHICLE_MIN:
-                by.setdefault(self.FAMILY.get(h["class"], h["class"]), []).append((h["conf"], r))
+            c, p = verdict[r["path"]]
+            by.setdefault(c, []).append((p, r))
+        must_link = [[f["path"] for f in g["files"]] for g in copies if len(g.get("files", [])) > 1]
         out = []
-        for cls, items in by.items():
-            if len(items) < 2: continue                          # one picture is not a group: it stays in "No match"
+        for c in CATEGORY_ORDER:
+            items = by.get(c)
+            if not items: continue
+            if s.cancel is not None and s.cancel.is_set(): raise InterruptedError()
             items.sort(key=lambda x: (-x[0], x[1]["path"]))
-            name = "truck (any number of axles)" if cls == "truck" else cls.replace("_", " ")
-            out.append({"stage": "deep", "method": "near", "similarity": round(100.0 * sum(c for c, _ in items) / len(items), 1), "title": "Looks like " + name, "files": [r for _, r in items]})
-        out.sort(key=lambda g: (-len(g["files"]), g["title"]))
+            out.append({"stage": "deep", "method": "near", "similarity": 0.0, "title": c, "files": look_alike_order([r for _, r in items], s, must_link=must_link, vectors=vectors)})
         return out
 
     def _run(self, s: Scan, folder: Path) -> None:
@@ -1228,19 +1445,20 @@ class ScanManager:
                 s.phase = stage; s.stage_done, s.stage_total = done, total
             raw = self._by_vehicle(s, good) if s.sensitivity == "vehicle" else find_groups(good, s.sensitivity, s.thorough, s.thorough and self.deep_enabled, s.cancel, progress, self.db, lambda m: (log.info("scan #%s note: %s", s.id, m), setattr(s, "message", (s.message + " " + m).strip()))[1], s.apart)
             snap = [(g, list(g["files"])) for g in raw]; n0 = len(raw)
-            try: raw = self._type_groups(s, raw)
+            try: raw = self._type_groups(s, raw); raw = self._typed_modelfree(s, raw, good)
             except InterruptedError: raise
             except Exception as e:                                         # the type step is a bonus: on any failure keep the groups exactly as the engine made them
                 log.warning("scan #%s vehicle-type step skipped: %s", s.id, e)
                 del raw[n0:]
-                for g, fl in snap: g["files"] = fl; g.pop("forced", None)
+                raw = [g for g, _ in snap]
+                for g, fl in snap: g["files"] = fl; g.pop("forced", None); g.pop("title", None) if s.sensitivity == "modelfree" else None
             if s.opts.get("rotations") and s.sensitivity not in ("vehicle",): raw = rotation_groups(good, raw, s.sensitivity, s.cancel, s.apart)
             for g in raw:
                 members = []
                 for f in g["files"]:
                     hdr = imgu.read_header(Path(f["path"]))
                     members.append({"path": f["path"], "name": f["name"], "dir": f["dir"], "size": f["size"], "mtime_ns": f["mtime_ns"], "ext": f["ext"],
-                                    "width": hdr["width"], "height": hdr["height"], "sha256": f["sha256"]})
+                                    "width": hdr["width"], "height": hdr["height"], "sha256": f["sha256"], **({"row": True} if f.get("row") else {})})
                 s.groups.append({"id": len(s.groups) + 1, "method": g["method"], "stage": g["stage"], "similarity": g["similarity"], "keep": suggest_keep(members), "members": members, **({"title": g["title"]} if g.get("title") else {}), **({"_hp": g["hint_path"]} if g.get("hint_path") else {})})
             where_ = {m["path"]: g["id"] for g in s.groups for m in g["members"]}
             for g in s.groups:                                                # "maybe the same as group N": only a suggestion the person can accept
@@ -1253,7 +1471,8 @@ class ScanManager:
             for f in singles[:UNGROUPED_CAP]:
                 hdr = imgu.read_header(Path(f["path"]))
                 s.ungrouped.append({"path": f["path"], "name": f["name"], "dir": f["dir"], "size": f["size"], "mtime_ns": f["mtime_ns"], "ext": f["ext"],
-                                    "width": hdr["width"], "height": hdr["height"], "sha256": f["sha256"]})
+                                    "width": hdr["width"], "height": hdr["height"], "sha256": f["sha256"], **({"row": True} if f.get("row") else {})})
+            if s.cancel.is_set(): raise InterruptedError()      # Stop pressed during the last steps: do not save it as finished
             s.finished = time.time(); self._save(s)       # saved BEFORE it counts as done, so an immediate second Start scan can reuse it
             s.status = "done"
         except InterruptedError:
